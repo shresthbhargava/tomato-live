@@ -1,0 +1,2 @@
+INSERT INTO users(id, role, name) VALUES ('00000000-0000-0000-0000-000000000001', 'admin', 'ops-admin')
+ON CONFLICT (id) DO NOTHING;

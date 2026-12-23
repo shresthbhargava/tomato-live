@@ -1,0 +1,31 @@
+# Render Blueprint. Note: Render's free Postgres expires after 30 days, so use a paid
+# "basic" plan (or Railway) to stay up until 31 Jan.
+services:
+  - type: web
+    name: tomato-live
+    runtime: docker
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase: { name: tomato-db, property: connectionString }
+      - key: REDIS_URL
+        fromService: { type: keyvalue, name: tomato-redis, property: connectionString }
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_API_KEY
+        generateValue: true
+      - key: WEBHOOK_SECRET
+        value: whsec_aiopen_r2_test
+      - key: ENABLE_EVAL_HOOKS
+        value: "true"
+      - key: ANTHROPIC_API_KEY
+        sync: false
+  - type: keyvalue
+    name: tomato-redis
+    plan: starter
+    maxmemoryPolicy: noeviction   # BullMQ requires noeviction
+    ipAllowList: []
+databases:
+  - name: tomato-db
+    plan: basic-256mb
