@@ -65,6 +65,16 @@ In the simulator, riders move, ping every 5 s, and poll for offers. They accept 
 |---|---|---|---|---|
 | 100 riders, 200 orders | PASS, all delivered in 134 s | 0 | 2 | 645 ms / 1.5 s |
 | 100 riders, 300 orders over 110 s | PASS, all delivered in 175 s | 0 | 2 | 642 ms / 2.0 s |
+| **Live** (Vercel Hobby + free Neon/Redis), 100 riders, 300 orders over 110 s, client in India | PASS, all 300 delivered in 217 s | 0 (also checked in the DB) | 2 | 1.5 s / 7.1 s |
+
+About the live run: the free tiers add latency. About 6% of requests took over 3 s, and 126 client requests timed out or reset. Order creation is retried with the same `Idempotency-Key`, and status changes are checked with GET after a lost response, so no order was duplicated or lost. The simulator made 3 client retries in total. `scripts/ops/verify-invariants.mjs` checks the database independently: no order had two accepted offers, no rider ever held more than 2 at once, and the counters match.
+
+Fixes made while getting the live run to pass:
+- Functions ran in `bom1`, far from the databases; they are now pinned to `iad1`.
+- The request-path Redis client retried forever; it now fails fast.
+- Frozen instances left idle Redis connections open; a reaper now closes them.
+- Every cold start opened a direct Postgres connection for migrations; it now only does so when a migration is pending.
+- No-rider retries had no backoff; they now back off to 60 s.
 
 ## Environment
 
@@ -158,7 +168,7 @@ A `payment.succeeded` event marks the order `PAID`. The restaurant can accept on
 | M6 | HMAC webhook: forged, tampered and stale rejected; idempotent; payment gates acceptance | Done |
 | M7 | `/api/support/ask` via tool calls with a grounding guard; delay classifier and `/api/ops/delays` | Done (uses Claude when `ANTHROPIC_API_KEY` is set) |
 | G1 | Integration tests for dispatch races | Done |
-| G2 | Simulator (200 orders, 100 moving riders) | Done |
+| G2 | Simulator (200–300 orders, 100 moving riders), PASS locally and against the live URL | Done |
 | Bonus | Batching 2 orders on one route, surge-aware radius and batching, Redis-backed rate limiting, offer reject | Done |
 | Frontend | Minimal SSE viewer at `/` | Minimal |
 
