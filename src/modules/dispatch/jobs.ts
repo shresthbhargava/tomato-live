@@ -3,7 +3,8 @@ import { redis } from '../../redis.js';
 import { scheduleOfferExpiryIn } from './queue.js';
 import type { DispatchMessage } from './queue.js';
 import { dispatchOrder, expireOffer } from './dispatcher.js';
-import { sweepAwaitingOrders, sweepDueOffers, sweepRidersOffline } from './sweeps.js';
+import { queueDriver } from './queue.js';
+import { reapIdleRedisClients, sweepAwaitingOrders, sweepDueOffers, sweepRidersOffline } from './sweeps.js';
 
 /** Shared by the BullMQ worker and the Vercel Queues consumer. */
 export async function handleMessage(msg: DispatchMessage) {
@@ -41,6 +42,7 @@ export async function runSweeps() {
     sweepRidersOffline(expireOffer),
     sweepDueOffers(expireOffer),
     sweepAwaitingOrders(),
+    queueDriver === 'vercel' ? reapIdleRedisClients() : Promise.resolve(0),
   ]);
   return results.map((r) => (r.status === 'fulfilled' ? r.value : `error: ${(r.reason as Error).message}`));
 }

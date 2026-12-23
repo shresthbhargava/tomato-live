@@ -8,6 +8,8 @@ const commandOpts = { maxRetriesPerRequest: 2, connectTimeout: 5000, commandTime
 
 /** General commands (GEO, hashes, publish). One per process/instance. */
 export const redis = new Redis(config.redisUrl, commandOpts);
+// ioredis reconnects by itself; log once per error instead of crashing on an unhandled 'error' event
+redis.on('error', (e) => { if (process.env.NODE_ENV !== 'test') console.warn('[redis]', e.message); });
 /** BullMQ and the pub/sub subscriber need their own connections. */
 export const newRedis = () => new Redis(config.redisUrl, queueOpts);
 

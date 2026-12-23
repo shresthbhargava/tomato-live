@@ -54,3 +54,27 @@ export async function sweepAwaitingOrders(): Promise<number> {
   for (const id of ids) if (!known.has(id)) await untrackAwaiting(id);
   return n;
 }
+
+/**
+ * Serverless instances that Vercel freezes keep their Redis TCP connections open, and the managed
+ * Redis caps connections. Close connections idle for more than `idleSec` (never pub/sub ones,
+ * never our own). A frozen instance whose socket was closed reconnects when it next runs.
+ */
+export async function reapIdleRedisClients(idleSec = 60): Promise<number> {
+  const ok = await redis.set('lock:reap', '1', 'PX', 30_000, 'NX');
+  if (!ok) return 0;
+  const me = String(await redis.client('ID'));
+  const list = String(await redis.client('LIST')).split('\n');
+  const ids: string[] = [];
+  for (const line of list) {
+    const id = /\bid=(\d+)/.exec(line)?.[1];
+    const idle = Number(/\bidle=(\d+)/.exec(line)?.[1] ?? 0);
+    const flags = /\bflags=(\S+)/.exec(line)?.[1] ?? '';
+    if (id && id !== me && idle > idleSec && !flags.includes('P')) ids.push(id);
+  }
+  if (!ids.length) return 0;
+  const pipe = redis.pipeline();
+  for (const id of ids) pipe.client('KILL', 'ID', id);
+  await pipe.exec();
+  return ids.length;
+}

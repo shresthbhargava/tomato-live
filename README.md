@@ -14,6 +14,8 @@ One deployable Node.js service (Fastify + TypeScript) on **Postgres** and **Redi
 
 Design, data model and trade-offs are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
+**Live:** https://tomato-live-peach.vercel.app (docs at [/docs](https://tomato-live-peach.vercel.app/docs)). It runs on Vercel Functions in `iad1`, with Neon Postgres and Redis Cloud in us-east-1, and Vercel Queues for dispatch.
+
 - **API docs (OpenAPI):** `GET /docs` (JSON at `/docs/json`)
 - **Health:** `GET /health`
 - **Tiny tracking viewer:** `GET /` (paste an order id and a customer token)
@@ -162,11 +164,34 @@ A `payment.succeeded` event marks the order `PAID`. The restaurant can accept on
 
 ## Deployment
 
-The service needs Postgres and Redis and must stay up until 31 Jan.
+### Live deployment: Vercel (Hobby plan)
 
-- **Railway (recommended):** create a project with the Postgres and Redis plugins, then deploy this repo using its Dockerfile. Set `DATABASE_URL` and `REDIS_URL` from the plugins, and set `JWT_SECRET`, `ADMIN_API_KEY`, `WEBHOOK_SECRET=whsec_aiopen_r2_test`, `ENABLE_EVAL_HOOKS=true` and `ANTHROPIC_API_KEY`.
-- **Render:** use [`render.yaml`](render.yaml). Render's free Postgres expires after 30 days, so use a paid plan.
-- Migrations run automatically on boot, guarded by an advisory lock. To scale, run several `PROCESS_ROLE=api` replicas and one or more `PROCESS_ROLE=worker` instances.
+| Piece | Runs as |
+|---|---|
+| HTTP API (all routes, SSE) | `api/index.js`: one Vercel Function wrapping the Fastify app; `vercel.json` rewrites every path to it |
+| Dispatch worker | `api/queue.js`: a Vercel Queues **push consumer** for topic `dispatch`. Offers, 30 s expiry and 3 s retries are queue messages, with `delaySeconds` for the timers. It runs the same handler as the local BullMQ worker. |
+| Sweeps (offline riders, overdue offers, stuck orders) | Run after API requests behind a Redis lock (rider pings keep this going every ~3 s whenever anyone is active), plus a private 15-minute Vercel Schedule (`api/sweep.js`) as a backstop. All three check Redis first, so an idle app never queries Postgres. |
+| Postgres / Redis | Neon and Redis Cloud from the Vercel Marketplace, us-east-1. Functions are pinned to `iad1` next to them. |
+
+Why not an always-on worker? On Hobby, a Vercel Daemon would run out of its monthly memory quota around 18 January. The Queues design costs $0 and has no long-lived process. Locally, in tests and in Docker, `QUEUE_DRIVER=bullmq` keeps the in-process BullMQ worker.
+
+To redeploy:
+
+```bash
+vercel link --project tomato-live
+vercel deploy --prod
+```
+
+Production env vars:
+- From the integrations: `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `REDIS_URL`.
+- Set by hand: `JWT_SECRET`, `ADMIN_API_KEY`, `WEBHOOK_SECRET=whsec_aiopen_r2_test`, `ENABLE_EVAL_HOOKS=true`, `RATE_LIMIT_STORE=memory`, `NODEJS_HELPERS=0`, `LOG_LEVEL=warn`.
+- Optional: `ANTHROPIC_API_KEY`.
+
+SSE streams on Vercel Functions last up to 300 s (`maxDuration`). EventSource then reconnects by itself (`retry: 3000`) and gets a fresh `snapshot`.
+
+### Docker / any VM
+
+`docker compose up --build` runs everything in one container (API + BullMQ worker) with Postgres and Redis. [`render.yaml`](render.yaml) is a Render blueprint for the same image; Render's free Postgres expires after 30 days. To scale, run several `PROCESS_ROLE=api` replicas and one or more `PROCESS_ROLE=worker` instances. Migrations are embedded at build time and run on boot under an advisory lock.
 
 ## AI usage log
 
@@ -175,8 +200,9 @@ The service needs Postgres and Redis and must stay up until 31 Jan.
 | 2026-12-23 | Claude Code (Claude Opus 5.5) | Generated the scaffold, all `src/` modules, the SQL schema, tests, simulator, Docker/Render/CI files and the first drafts of README.md / ARCHITECTURE.md from the brief | 39/39 tests pass locally and in GitHub Actions; simulator PASS at 200 and 300 orders (0 double assignments) |
 | 2026-12-23 | Claude Code | Proposed the concurrency design: row locks in a fixed order, partial unique indexes, capacity CHECK, `expires_at` checked under lock | Race tests in `tests/dispatch.test.ts` and the simulator |
 | 2026-12-23 | Claude Code | Debugging found during testing: BullMQ dedup dropped self-enqueued retries (fixed); auth now runs before validation; eval hook no longer returns an admin token | Regression covered by the dispatch and flow tests |
+| 2026-12-23 | Claude Code | Ported the deployment to Vercel Hobby: queue adapter (BullMQ / Vercel Queues), Redis-gated sweeps, embedded migrations, CommonJS pins for the Vercel runtime. Diagnosed a live-load stall (functions in bom1 vs databases in us-east-1, Redis client retrying forever) and fixed it. | Live simulator against the production URL, local test suite |
 
-Prompts given to the AI: the full brief, then "continue", "create and push", "do all".
+Prompts given to the AI: the full brief, then "continue", "create and push", "do all", "no railway", "rework for Hobby".
 
 *(Owner: add what you reviewed, changed or decided yourself, with dates.)*
 

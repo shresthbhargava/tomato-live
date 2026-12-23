@@ -39,6 +39,17 @@ flowchart LR
   If Redis is lost, riders re-ping within 5 s, and dispatch keeps working on the rebuilt GEO set.
 - **The worker** is the only place offers are made. HTTP handlers only enqueue.
 
+### Deployment variants
+
+| | Local / Docker | Vercel (live) |
+|---|---|---|
+| API | Fastify `listen()` | same Fastify app inside one Vercel Function (`api/index.js`) |
+| Dispatch queue | BullMQ on Redis, in-process worker | Vercel Queues topic `dispatch` → push consumer function (`api/queue.js`) |
+| Offer expiry / retry timers | BullMQ delayed jobs | Queue messages with `delaySeconds`. If an expiry arrives early, it re-delays itself. |
+| Sweeps | `setInterval` every 3 s in the worker | After requests, behind a Redis lock, plus a 15-min Schedule backstop |
+
+Both variants call the same `handleMessage()` and the same sweep functions. Correctness never depends on the queue: messages are at-least-once, and every handler re-validates under database locks. Sweeps check Redis sorted sets first (`offers:pending`, `orders:awaiting`, `riders:lastseen`) and query Postgres only when something is due, so an idle deployment lets the Neon compute scale to zero.
+
 ## Data model
 
 ```mermaid
