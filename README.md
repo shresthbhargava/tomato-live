@@ -170,10 +170,15 @@ The service needs Postgres and Redis and must stay up until 31 Jan.
 
 ## AI usage log
 
-<!-- Keep this honest: the submission asks you to state how AI was used. -->
-- **Claude Code (Anthropic) generated most of this code.** That covers the project scaffold, all modules, the SQL schema, the tests, the simulator, the Docker/CI files and the first drafts of README.md and ARCHITECTURE.md.
-- The design (row locks plus partial unique indexes plus a capacity CHECK for double-assignment safety, Redis GEO for pings, SSE over pub/sub) was proposed in that session. It was then checked by running the integration tests and the simulator locally.
-- *(Owner: add what you reviewed, changed, and decided yourself, with dates.)*
+| Date | Tool | What it did | How it was checked |
+|---|---|---|---|
+| 2026-12-23 | Claude Code (Claude Opus 5.5) | Generated the scaffold, all `src/` modules, the SQL schema, tests, simulator, Docker/Render/CI files and the first drafts of README.md / ARCHITECTURE.md from the brief | 39/39 tests pass locally and in GitHub Actions; simulator PASS at 200 and 300 orders (0 double assignments) |
+| 2026-12-23 | Claude Code | Proposed the concurrency design: row locks in a fixed order, partial unique indexes, capacity CHECK, `expires_at` checked under lock | Race tests in `tests/dispatch.test.ts` and the simulator |
+| 2026-12-23 | Claude Code | Debugging found during testing: BullMQ dedup dropped self-enqueued retries (fixed); auth now runs before validation; eval hook no longer returns an admin token | Regression covered by the dispatch and flow tests |
+
+Prompts given to the AI: the full brief, then "continue", "create and push", "do all".
+
+*(Owner: add what you reviewed, changed or decided yourself, with dates.)*
 
 ## Project layout
 
