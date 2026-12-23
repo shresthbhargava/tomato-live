@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { auth } from '../auth/auth.js';
+import { auth, signTrackToken, TRACK_TOKEN_TTL_SEC } from '../auth/auth.js';
 import { assertCanView, getOrderRow } from '../orders/service.js';
 import { orderJson } from '../orders/serialize.js';
 import { getRiderLocation } from '../riders/location.js';
@@ -7,13 +7,32 @@ import { subscriber, type OrderEvent } from './bus.js';
 import { computeEta } from './eta.js';
 
 export async function trackingRoutes(app: FastifyInstance) {
+  app.post('/api/orders/:id/track-token', {
+    onRequest: auth(),
+    schema: {
+      tags: ['tracking'], security: [{ bearerAuth: [] }],
+      summary: 'Short-lived (10 min) token for this order\'s SSE stream, safe to put in a URL',
+      description: 'Use the returned `track_url` with EventSource instead of putting your login token in the URL. The token only opens `/api/orders/{id}/track` for this order and is refused by every other route.',
+      params: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } },
+    },
+  }, async (req) => {
+    const o = await getOrderRow((req.params as any).id);
+    assertCanView(req.user!, o);
+    const token = signTrackToken(req.user!, o.id);
+    return {
+      token, expires_in: TRACK_TOKEN_TTL_SEC,
+      expires_at: new Date(Date.now() + TRACK_TOKEN_TTL_SEC * 1000).toISOString(),
+      track_url: `/api/orders/${o.id}/track?token=${encodeURIComponent(token)}`,
+    };
+  });
+
   app.get('/api/orders/:id/track', {
     onRequest: auth(undefined, { allowQueryToken: true }),
     config: { rateLimit: false },
     schema: {
       tags: ['tracking'],
       summary: 'Server-Sent Events stream: snapshot, status, rider_assigned, location (with eta), payment, dispatch',
-      description: 'Auth with `Authorization: Bearer <token>` or `?token=<token>` (EventSource cannot send headers). Heartbeat comment every 15 s. Stream closes after DELIVERED/CANCELLED.',
+      description: 'Auth with `Authorization: Bearer <token>`, or for EventSource (which cannot send headers) `?token=` with a short-lived token from `POST /api/orders/{id}/track-token` (a login token in `?token=` still works but is discouraged: URLs get logged). Heartbeat comment every 15 s. Stream closes after DELIVERED/CANCELLED.',
       params: { type: 'object', properties: { id: { type: 'string' } } },
       querystring: { type: 'object', properties: { token: { type: 'string' } } },
       security: [{ bearerAuth: [] }],
@@ -30,6 +49,7 @@ export async function trackingRoutes(app: FastifyInstance) {
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
       'Access-Control-Allow-Origin': '*',
+      'Referrer-Policy': 'no-referrer',
     });
     let seq = 0;
     const send = (event: string, data: unknown) => {

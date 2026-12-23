@@ -138,7 +138,10 @@ Going to `READY` enqueues a dispatch job. The rider is assigned while the order 
 ### Live tracking (SSE)
 
 ```js
-const es = new EventSource(`/api/orders/${id}/track?token=${customerToken}`); // or an Authorization header
+// EventSource can't send headers, so exchange the login token for a 10-minute token bound to this order
+const { track_url } = await (await fetch(`/api/orders/${id}/track-token`, {
+  method: 'POST', headers: { authorization: `Bearer ${customerToken}` } })).json();
+const es = new EventSource(track_url);           // or a client that sends an Authorization header
 es.addEventListener('snapshot', e => ...);       // order, rider position, eta (sent first)
 es.addEventListener('status', e => ...);         // {status}
 es.addEventListener('rider_assigned', e => ...); // {rider_id}
@@ -146,6 +149,14 @@ es.addEventListener('location', e => ...);       // {rider:{lat,lng}, eta:{eta_s
 es.addEventListener('payment', e => ...);
 es.addEventListener('dispatch', e => ...);       // offer attempts
 ```
+
+Why a separate token: URLs end up in logs, proxies and browser history, so a URL should not carry the 30-day login token. A tracking token:
+- lasts 10 minutes;
+- opens only `/api/orders/{id}/track`, for one order;
+- is refused by every other route (it has its own JWT audience);
+- is issued only to someone who can already see the order.
+
+`?token=<login token>` still works for backward compatibility, but it is discouraged.
 
 The server sends a heartbeat every 15 s and closes the stream after `DELIVERED` or `CANCELLED`. It works across replicas because events go through Redis pub/sub.
 
@@ -212,6 +223,7 @@ SSE streams on Vercel Functions last up to 300 s (`maxDuration`). EventSource th
 | 2026-12-23 | Claude Code | Debugging found during testing: BullMQ dedup dropped self-enqueued retries (fixed); auth now runs before validation; eval hook no longer returns an admin token | Regression covered by the dispatch and flow tests |
 | 2026-12-23 | Claude Code | Ported the deployment to Vercel Hobby: queue adapter (BullMQ / Vercel Queues), Redis-gated sweeps, embedded migrations, CommonJS pins for the Vercel runtime. Diagnosed a live-load stall (functions in bom1 vs databases in us-east-1, Redis client retrying forever) and fixed it. | Live simulator against the production URL, local test suite |
 | 2026-12-23 | Claude Code (agent-skills code-review / security skills) | Reviewed its own code on five axes. Found and fixed: rate-limit key taken from an unverified JWT (forged tokens bypassed the 10/min admin-key limit); accept window compared the DB clock with the function clock; unthrottled public eval hook; zero-total orders allowed; 5 dependency advisories (zod, minimatch) | Regression test for each fix (41/41), the rate-limit test mutation-checked against the old code, `npm audit` clean, live check: forged guesses get 429 after 10 |
+| 2026-12-23 | Claude Code | Added short-lived, order-bound SSE tracking tokens (`POST /api/orders/:id/track-token`) so stream URLs don't carry the 30-day login token; updated the landing viewer | Tests for order binding, refusal as a login token, expiry and backward compatibility; both guards mutation-checked |
 
 Prompts given to the AI: the full brief, then "continue", "create and push", "do all", "no railway", "rework for Hobby".
 

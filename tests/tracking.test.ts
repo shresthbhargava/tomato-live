@@ -1,3 +1,5 @@
+import jwt from 'jsonwebtoken';
+import { config } from '../src/config.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { api, boot, city, closeAll, readyOrder, shutdown, until, type Ctx } from './helpers.js';
 
@@ -31,6 +33,50 @@ async function sse(url: string) {
   })();
   return { res, events, close: () => ctrl.abort() };
 }
+
+describe('short-lived tracking tokens', () => {
+  it('open only this order\'s stream, are refused elsewhere, and expire', async () => {
+    const a = await call('POST', '/api/eval/actors', { body: { riders: 1, restaurants: 1, customers: 2, near: city(), rider_capacity: 2 } }).then((r) => r.body);
+    const cust = a.customers[0];
+    const o = await readyOrder(call, a);
+    const o2 = await readyOrder(call, a);
+
+    // only someone who can see the order gets a token
+    const stranger = await call('POST', `/api/orders/${o.id}/track-token`, { token: a.customers[1].token });
+    expect(stranger.status).toBe(404);
+    const t = await call('POST', `/api/orders/${o.id}/track-token`, { token: cust.token });
+    expect(t.status).toBe(200);
+    expect(t.body.expires_in).toBe(600);
+    expect(t.body.track_url).toContain(`/api/orders/${o.id}/track?token=`);
+
+    // works for its own order's stream
+    const s = await sse(`${ctx.base}${t.body.track_url}`);
+    await until(async () => s.events.find((e) => e.event === 'snapshot'));
+    expect(s.events[0].data.order.id).toBe(o.id);
+    s.close();
+
+    // not for another order, even one the same customer owns
+    const wrong = await fetch(`${ctx.base}/api/orders/${o2.id}/track?token=${encodeURIComponent(t.body.token)}`);
+    expect(wrong.status).toBe(401);
+
+    // never as a general credential
+    const asBearer = await call('GET', `/api/orders/${o.id}`, { token: t.body.token });
+    expect(asBearer.status).toBe(401);
+    const forOrders = await call('POST', `/api/orders/${o.id}/status`, { token: t.body.token, body: { status: 'CANCELLED' } });
+    expect(forOrders.status).toBe(401);
+
+    // expired tokens are refused
+    const expired = jwt.sign({ role: 'customer', ord: o.id, exp: Math.floor(Date.now() / 1000) - 5 }, config.jwtSecret,
+      { subject: cust.id, issuer: 'tomato-live', audience: 'tomato-live:track' });
+    const late = await fetch(`${ctx.base}/api/orders/${o.id}/track?token=${encodeURIComponent(expired)}`);
+    expect(late.status).toBe(401);
+
+    // the login token in ?token= still works (backward compatible)
+    const legacy = await sse(`${ctx.base}/api/orders/${o.id}/track?token=${cust.token}`);
+    await until(async () => legacy.events.find((e) => e.event === 'snapshot'));
+    legacy.close();
+  });
+});
 
 describe('live tracking (SSE)', () => {
   it('streams status, assignment, rider location and a shrinking ETA', async () => {
