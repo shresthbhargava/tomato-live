@@ -5,7 +5,7 @@ import { config } from './config.js';
 pg.types.setTypeParser(1700, (v) => Number(v));
 pg.types.setTypeParser(20, (v) => Number(v));
 
-export const pool = new pg.Pool({ connectionString: config.databaseUrl, max: Number(process.env.PG_POOL_MAX ?? 20) });
+export const pool = new pg.Pool({ connectionString: config.databaseUrl, max: Number(process.env.PG_POOL_MAX ?? (process.env.VERCEL ? 5 : 20)) });
 
 export type Tx = pg.PoolClient;
 

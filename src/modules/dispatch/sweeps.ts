@@ -1,0 +1,56 @@
+import { q } from '../../db.js';
+import { redis } from '../../redis.js';
+import { sweepOffline } from '../riders/location.js';
+import { enqueueDispatch } from './queue.js';
+
+/**
+ * Safety nets for lost / late queue messages. Every sweep first asks Redis whether anything is due,
+ * so an idle system issues zero Postgres queries (the free Neon compute can scale to zero).
+ */
+export const sweepKeys = {
+  pendingOffers: 'offers:pending',   // ZSET offerId -> expires_at (ms)
+  awaiting: 'orders:awaiting',       // ZSET orderId -> time it became READY & unassigned (ms)
+};
+
+export async function trackPendingOffer(offerId: string, expiresAtMs: number) {
+  await redis.zadd(sweepKeys.pendingOffers, expiresAtMs, offerId);
+}
+export async function untrackOffer(offerId: string) { await redis.zrem(sweepKeys.pendingOffers, offerId); }
+export async function trackAwaiting(orderId: string) { await redis.zadd(sweepKeys.awaiting, 'NX', Date.now(), orderId); }
+export async function untrackAwaiting(orderId: string) { await redis.zrem(sweepKeys.awaiting, orderId); }
+
+export async function sweepRidersOffline(expire: (offerId: string) => Promise<boolean>): Promise<number> {
+  const gone = await sweepOffline(); // Redis-only unless someone actually went stale
+  if (!gone.length) return 0;
+  const rows = await q<{ id: string }>(
+    `UPDATE offers SET expires_at = now() - interval '1 second' WHERE status='PENDING' AND rider_id = ANY($1::uuid[]) RETURNING id`, [gone]);
+  for (const r of rows) await expire(r.id);
+  return gone.length;
+}
+
+export async function sweepDueOffers(expire: (offerId: string) => Promise<boolean>): Promise<number> {
+  const due = await redis.zrangebyscore(sweepKeys.pendingOffers, '-inf', Date.now() - 1000, 'LIMIT', 0, 500);
+  let n = 0;
+  for (const id of due) {
+    if (await expire(id)) n++;          // no-op when already accepted / rejected / expired
+    await untrackOffer(id);
+  }
+  return n;
+}
+
+export async function sweepAwaitingOrders(): Promise<number> {
+  const ids = await redis.zrangebyscore(sweepKeys.awaiting, '-inf', Date.now() - 10_000, 'LIMIT', 0, 500);
+  if (!ids.length) return 0;
+  const rows = await q<{ id: string; status: string; rider_id: string | null; pending: boolean }>(
+    `SELECT o.id, o.status, o.rider_id,
+            EXISTS (SELECT 1 FROM offers f WHERE f.order_id=o.id AND f.status='PENDING') AS pending
+     FROM orders o WHERE o.id = ANY($1::uuid[])`, [ids]);
+  let n = 0;
+  for (const r of rows) {
+    if (r.status !== 'READY' || r.rider_id) { await untrackAwaiting(r.id); continue; }
+    if (!r.pending) { await enqueueDispatch(r.id, 'sweeper'); n++; }
+  }
+  const known = new Set(rows.map((r) => r.id));
+  for (const id of ids) if (!known.has(id)) await untrackAwaiting(id);
+  return n;
+}

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "npm run build",
+  "outputDirectory": "public",
+  "functions": {
+    "api/index.js": { "maxDuration": 300, "includeFiles": "{dist/**,migrations/**}" },
+    "api/queue.js": {
+      "maxDuration": 60,
+      "includeFiles": "dist/**",
+      "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "dispatch" }]
+    },
+    "api/sweep.js": {
+      "maxDuration": 60,
+      "includeFiles": "dist/**",
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+    }
+  },
+  "schedules": {
+    "sweeps": { "schedule": "*/15 * * * *", "function": "api/sweep" }
+  },
+  "rewrites": [{ "source": "/(.*)", "destination": "/api/index" }]
+}

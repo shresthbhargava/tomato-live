@@ -1,6 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import pg from 'pg';
 import { pool } from './db.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -8,7 +9,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const candidates = [path.resolve(here, '../migrations'), path.resolve(here, '../../migrations')];
 
 export async function migrate(): Promise<void> {
-  const client = await pool.connect();
+  // Session-level advisory locks need a direct (unpooled) connection when a pooler such as PgBouncer is in front.
+  const direct = process.env.DATABASE_URL_UNPOOLED;
+  const client: pg.PoolClient | pg.Client = direct ? new pg.Client({ connectionString: direct }) : await pool.connect();
+  if (direct) await (client as pg.Client).connect();
   try {
     // serialize concurrent boots (several replicas starting at once)
     await client.query('SELECT pg_advisory_lock(727001)');
@@ -30,7 +34,7 @@ export async function migrate(): Promise<void> {
     }
   } finally {
     await client.query('SELECT pg_advisory_unlock(727001)').catch(() => {});
-    client.release();
+    if (direct) await (client as pg.Client).end(); else (client as pg.PoolClient).release();
   }
 }
 

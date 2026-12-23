@@ -16,6 +16,8 @@ import { riderRoutes } from './modules/riders/routes.js';
 import { supportRoutes } from './modules/support/routes.js';
 import { trackingRoutes } from './modules/tracking/routes.js';
 import { landingPage } from './landing.js';
+import { queueDriver } from './modules/dispatch/queue.js';
+import { maybeSweep } from './modules/dispatch/jobs.js';
 
 export async function buildApp() {
   const app = Fastify({
@@ -95,6 +97,13 @@ export async function buildApp() {
     }
   });
   app.get('/', { schema: { hide: true } }, async (_req, rep) => rep.type('text/html').send(landingPage));
+
+  if (queueDriver === 'vercel') {
+    // No long-lived process on Vercel Hobby: piggyback the (Redis-gated, lock-throttled) sweeps on traffic.
+    // Rider pings arrive every 5 s while anyone is active, so this runs every ~3 s exactly when it matters.
+    const { waitUntil } = await import('@vercel/functions');
+    app.addHook('onResponse', async () => { waitUntil(maybeSweep().catch(() => {})); });
+  }
 
   await app.register(authRoutes);
   await app.register(orderRoutes);

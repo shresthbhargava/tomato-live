@@ -1,5 +1,5 @@
 import { config } from '../../config.js';
-import { pool, q, withTx } from '../../db.js';
+import { q, withTx } from '../../db.js';
 import { AppError, conflict, notFound } from '../../errors.js';
 import { haversineKm } from '../../lib/geo.js';
 import { keys, redis } from '../../redis.js';
@@ -7,6 +7,9 @@ import { logEvent } from '../orders/service.js';
 import { cacheOrderGeo } from '../riders/location.js';
 import { publishOrderEvent } from '../tracking/bus.js';
 import { enqueueDispatch, scheduleOfferExpiry } from './queue.js';
+import { trackPendingOffer, untrackAwaiting, untrackOffer } from './sweeps.js';
+
+export const retryKey = (orderId: string) => `dispatch:retry:${orderId}`;
 
 const RETRY_NO_RIDER_MS = 3000;
 const BATCH_PICKUP_KM = 0.6;   // second order picked up within 600 m of the first
@@ -90,7 +93,9 @@ async function findCandidates(order: any, radiusKm: number, surge: Surge): Promi
  *   2. rider row lock (FOR UPDATE SKIP LOCKED) + capacity check counting pending offers,
  *   3. unique partial index "one PENDING offer per order".
  */
-export async function dispatchOrder(orderId: string): Promise<'offered' | 'skipped' | 'no_rider'> {
+export async function dispatchOrder(orderId: string, reason = 'ready'): Promise<'offered' | 'skipped' | 'no_rider'> {
+  // a retry job owns the order's retry chain: release the marker so it can schedule the next one
+  if (reason === 'retry') await redis.del(retryKey(orderId));
   const o = (await q('SELECT * FROM orders WHERE id=$1', [orderId]))[0];
   if (!o || o.status !== 'READY' || o.rider_id) return 'skipped';
   const pending = await q(`SELECT 1 FROM offers WHERE order_id=$1 AND status='PENDING'`, [orderId]);
@@ -126,14 +131,17 @@ export async function dispatchOrder(orderId: string): Promise<'offered' | 'skipp
       return null;
     });
     if (offer) {
+      await trackPendingOffer(offer.id, new Date(offer.expires_at).getTime());
       await scheduleOfferExpiry(offer.id, orderId);
       await publishOrderEvent({ type: 'dispatch', order_id: orderId, state: 'offered', attempt: offer.attempt });
       return 'offered';
     }
   }
-  // nobody free nearby: try again shortly (radius widens with attempts)
+  // nobody free nearby: try again shortly (radius widens with attempts).
+  // At most one retry chain per order: concurrent triggers (expiry, sweeper, reject) don't multiply it.
   await q('UPDATE orders SET dispatch_attempts = dispatch_attempts + 1 WHERE id=$1 AND status=$2', [orderId, 'READY']);
-  await enqueueDispatch(orderId, 'retry', RETRY_NO_RIDER_MS);
+  const mine = await redis.set(retryKey(orderId), '1', 'PX', RETRY_NO_RIDER_MS * 4, 'NX');
+  if (mine) await enqueueDispatch(orderId, 'retry', RETRY_NO_RIDER_MS);
   return 'no_rider';
 }
 
@@ -147,27 +155,11 @@ export async function expireOffer(offerId: string): Promise<boolean> {
     if (row) await logEvent(c, row.order_id, 'OFFER_EXPIRED', null, null, null, { offer_id: offerId, rider_id: row.rider_id });
     return row;
   });
-  if (r) await enqueueDispatch(r.order_id, 'offer_expired');
+  if (r) {
+    await untrackOffer(offerId);
+    await enqueueDispatch(r.order_id, 'offer_expired');
+  }
   return !!r;
-}
-
-export async function sweepExpiredOffers(): Promise<number> {
-  const rows = await q<{ id: string }>(
-    `SELECT id FROM offers WHERE status='PENDING' AND expires_at < now() - interval '1 second' LIMIT 500`);
-  let n = 0;
-  for (const r of rows) if (await expireOffer(r.id)) n++;
-  return n;
-}
-
-/** Safety net for READY orders that somehow have no pending offer and no queued job. */
-export async function sweepStuckOrders(): Promise<number> {
-  const rows = await q<{ id: string }>(
-    `SELECT o.id FROM orders o
-     WHERE o.status='READY' AND o.rider_id IS NULL AND o.updated_at < now() - interval '10 seconds'
-       AND NOT EXISTS (SELECT 1 FROM offers f WHERE f.order_id=o.id AND f.status='PENDING')
-     LIMIT 500`);
-  for (const r of rows) await enqueueDispatch(r.id, 'sweeper');
-  return rows.length;
 }
 
 // ---------- rider-facing offer actions ----------
@@ -244,6 +236,8 @@ export async function acceptOffer(riderId: string, offerId: string) {
     throw conflict('OFFER_EXPIRED', `Offer expired: accept window is ${config.offerTtlSec}s`);
   }
   await redis.sadd(keys.riderOrders(riderId), out.id);
+  await untrackOffer(offerId);
+  await untrackAwaiting(out.id);
   await cacheOrderGeo(out);
   await publishOrderEvent({ type: 'rider_assigned', order_id: out.id, rider_id: riderId });
   return out;
@@ -259,8 +253,8 @@ export async function rejectOffer(riderId: string, offerId: string) {
     if (!ex) throw notFound('Offer');
     throw conflict('OFFER_NOT_PENDING', `Offer is ${ex.status.toLowerCase()}`);
   }
+  await untrackOffer(offerId);
   await enqueueDispatch(row.order_id, 'rejected');
   return { offer_id: offerId, status: 'REJECTED' };
 }
 
-export { pool };

@@ -6,6 +6,7 @@ import { keys, redis } from '../../redis.js';
 import type { Principal } from '../auth/auth.js';
 import { enqueueDispatch } from '../dispatch/queue.js';
 import { cacheOrderGeo } from '../riders/location.js';
+import { trackAwaiting, untrackAwaiting } from '../dispatch/sweeps.js';
 import { publishOrderEvent } from '../tracking/bus.js';
 import { checkTransition, type OrderStatus } from './stateMachine.js';
 import { orderJson } from './serialize.js';
@@ -164,6 +165,10 @@ export async function updateStatus(user: Principal, orderId: string, to: OrderSt
   }
   if (after.rider_id && to === 'PICKED_UP') await cacheOrderGeo(after);
   await publishOrderEvent({ type: 'status', order_id: orderId, status: to });
-  if (to === 'READY') await enqueueDispatch(orderId, 'ready');
+  if (to === 'READY') {
+    await trackAwaiting(orderId);
+    await enqueueDispatch(orderId, 'ready');
+  }
+  if (to === 'CANCELLED') await untrackAwaiting(orderId);
   return orderJson(after);
 }
