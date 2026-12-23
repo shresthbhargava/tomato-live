@@ -92,10 +92,19 @@ async function main() {
       for (const j of [...jobs]) {
         if (!j.picked && km(pos, j.pickup) < 0.05) {
           const u = await call('POST', `/api/orders/${j.id}/status`, r.token, { status: 'PICKED_UP' });
-          if (u.status === 200) j.picked = true; else stats.errors++;
+          if (u.status === 200) j.picked = true;
+          else if (u.status === 409) {
+            const o = await call('GET', `/api/orders/${j.id}`, r.token);
+            if (o.body?.status === 'PICKED_UP' || o.body?.status === 'DELIVERED') j.picked = true; else stats.errors++;
+          } else stats.errors++;
         } else if (j.picked && km(pos, j.dropoff) < 0.05 && jobs.find((x) => !x.picked) === undefined) {
           const u = await call('POST', `/api/orders/${j.id}/status`, r.token, { status: 'DELIVERED' });
-          if (u.status === 200) { stats.delivered++; jobs.splice(jobs.indexOf(j), 1); } else stats.errors++;
+          if (u.status === 200) { stats.delivered++; jobs.splice(jobs.indexOf(j), 1); }
+          else if (u.status === 409) {
+            // an earlier attempt may have succeeded server-side while the response was lost: check the truth
+            const o = await call('GET', `/api/orders/${j.id}`, r.token);
+            if (o.body?.status === 'DELIVERED') { stats.delivered++; jobs.splice(jobs.indexOf(j), 1); } else stats.errors++;
+          } else stats.errors++;
         }
       }
       // offers

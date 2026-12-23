@@ -5,7 +5,20 @@ import { pool } from './db.js';
 import { MIGRATIONS } from './generated/migrations.js';
 
 
+/** Cheap check over the pooled connection: are all embedded migrations already applied? */
+async function upToDate(): Promise<boolean> {
+  try {
+    const r = await pool.query('SELECT name FROM schema_migrations');
+    const done = new Set(r.rows.map((x: any) => x.name));
+    return MIGRATIONS.every((m) => done.has(m.name));
+  } catch {
+    return false; // table missing on a fresh database
+  }
+}
+
 export async function migrate(): Promise<void> {
+  // Serverless cold starts call this constantly; only take a direct connection when there is work to do.
+  if (await upToDate()) return;
   // Session-level advisory locks need a direct (unpooled) connection when a pooler such as PgBouncer is in front.
   const direct = process.env.DATABASE_URL_UNPOOLED;
   const client: pg.PoolClient | pg.Client = direct ? new pg.Client({ connectionString: direct }) : await pool.connect();
