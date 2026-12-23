@@ -4,7 +4,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "public",
   "functions": {
-    "api/index.js": { "maxDuration": 300, "includeFiles": "{dist/**,migrations/**}" },
+    "api/index.js": { "maxDuration": 300, "includeFiles": "dist/**" },
     "api/queue.js": {
       "maxDuration": 60,
       "includeFiles": "dist/**",
