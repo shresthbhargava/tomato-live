@@ -1,3 +1,4 @@
+import { retryKey } from './dispatcher.js';
 import { q } from '../../db.js';
 import { redis } from '../../redis.js';
 import { sweepOffline } from '../riders/location.js';
@@ -45,10 +46,12 @@ export async function sweepAwaitingOrders(): Promise<number> {
     `SELECT o.id, o.status, o.rider_id,
             EXISTS (SELECT 1 FROM offers f WHERE f.order_id=o.id AND f.status='PENDING') AS pending
      FROM orders o WHERE o.id = ANY($1::uuid[])`, [ids]);
+  // an order whose retry chain is alive is already being handled: don't add a second trigger
+  const alive = await Promise.all(rows.map((r) => redis.exists(retryKey(r.id))));
   let n = 0;
-  for (const r of rows) {
+  for (const [i, r] of rows.entries()) {
     if (r.status !== 'READY' || r.rider_id) { await untrackAwaiting(r.id); continue; }
-    if (!r.pending) { await enqueueDispatch(r.id, 'sweeper'); n++; }
+    if (!r.pending && !alive[i]) { await enqueueDispatch(r.id, 'sweeper'); n++; }
   }
   const known = new Set(rows.map((r) => r.id));
   for (const id of ids) if (!known.has(id)) await untrackAwaiting(id);

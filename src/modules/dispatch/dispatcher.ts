@@ -12,6 +12,12 @@ import { trackPendingOffer, untrackAwaiting, untrackOffer } from './sweeps.js';
 export const retryKey = (orderId: string) => `dispatch:retry:${orderId}`;
 
 const RETRY_NO_RIDER_MS = 3000;
+const RETRY_MAX_MS = 60_000;
+/** 3 s for the first 10 empty searches, then doubling every 5 more, capped at 60 s. */
+export function retryDelayMs(attempts: number): number {
+  if (attempts < 10) return RETRY_NO_RIDER_MS;
+  return Math.min(RETRY_MAX_MS, RETRY_NO_RIDER_MS * 2 ** (Math.floor((attempts - 10) / 5) + 1));
+}
 const BATCH_PICKUP_KM = 0.6;   // second order picked up within 600 m of the first
 const BATCH_DROP_KM = 2.5;     // ...and dropped within 2.5 km of the first drop
 const BATCH_BONUS_KM = 2.0;    // treated as if the rider were this much closer
@@ -140,8 +146,9 @@ export async function dispatchOrder(orderId: string, reason = 'ready'): Promise<
   // nobody free nearby: try again shortly (radius widens with attempts).
   // At most one retry chain per order: concurrent triggers (expiry, sweeper, reject) don't multiply it.
   await q('UPDATE orders SET dispatch_attempts = dispatch_attempts + 1 WHERE id=$1 AND status=$2', [orderId, 'READY']);
-  const mine = await redis.set(retryKey(orderId), '1', 'PX', RETRY_NO_RIDER_MS * 4, 'NX');
-  if (mine) await enqueueDispatch(orderId, 'retry', RETRY_NO_RIDER_MS);
+  const delay = retryDelayMs(o.dispatch_attempts + 1);
+  const mine = await redis.set(retryKey(orderId), '1', 'PX', delay * 4, 'NX');
+  if (mine) await enqueueDispatch(orderId, 'retry', delay);
   return 'no_rider';
 }
 

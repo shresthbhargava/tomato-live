@@ -61,8 +61,9 @@ const moveToward = (a: P, b: P, stepKm: number): P => {
 
 const stats = {
   created: 0, assigned: 0, delivered: 0, acceptOk: 0, accept409: 0, offersIgnored: 0,
-  assignLatency: [] as number[], acceptWinners: new Map<string, string[]>(), maxLoad: 0, errors: 0,
+  assignLatency: [] as number[], acceptWinners: new Map<string, string[]>(), maxLoad: 0, errors: 0, retries: 0, foreign: 0,
 };
+const own = new Set<string>(); // orders this run created
 
 async function main() {
   console.log(`simulating against ${BASE}: ${RIDERS} riders, ${ORDERS} orders`);
@@ -99,11 +100,11 @@ async function main() {
           } else stats.errors++;
         } else if (j.picked && km(pos, j.dropoff) < 0.05 && jobs.find((x) => !x.picked) === undefined) {
           const u = await call('POST', `/api/orders/${j.id}/status`, r.token, { status: 'DELIVERED' });
-          if (u.status === 200) { stats.delivered++; jobs.splice(jobs.indexOf(j), 1); }
+          if (u.status === 200) { if (own.has(j.id)) stats.delivered++; else stats.foreign++; jobs.splice(jobs.indexOf(j), 1); }
           else if (u.status === 409) {
             // an earlier attempt may have succeeded server-side while the response was lost: check the truth
             const o = await call('GET', `/api/orders/${j.id}`, r.token);
-            if (o.body?.status === 'DELIVERED') { stats.delivered++; jobs.splice(jobs.indexOf(j), 1); } else stats.errors++;
+            if (o.body?.status === 'DELIVERED') { if (own.has(j.id)) stats.delivered++; else stats.foreign++; jobs.splice(jobs.indexOf(j), 1); } else stats.errors++;
           } else stats.errors++;
         }
       }
@@ -120,7 +121,7 @@ async function main() {
             stats.acceptWinners.set(off.order_id, list);
             const o = t.body.order;
             jobs.push({ id: o.id, pickup: o.pickup, dropoff: o.dropoff, picked: false });
-            stats.assigned++;
+            if (own.has(o.id)) stats.assigned++;
             stats.maxLoad = Math.max(stats.maxLoad, jobs.length);
             const ra = readyAt.get(o.id); if (ra) stats.assignLatency.push(Date.now() - ra);
           } else stats.accept409++;
@@ -135,18 +136,41 @@ async function main() {
     await sleep(Math.random() * ORDER_WINDOW_MS);
     const c = customers[i % customers.length];
     const rest = restaurants[i % restaurants.length];
-    const o = await call('POST', '/api/orders', c.token, { restaurant_id: rest.id, items: [{ name: 'Meal', price: 150 + (i % 7) * 20, qty: 1 }] }, { 'idempotency-key': randomUUID() });
-    if (o.status !== 201) { stats.errors++; return; }
+    // A lost response is retried with the SAME Idempotency-Key: the server returns the original order.
+    const body = { restaurant_id: rest.id, items: [{ name: 'Meal', price: 150 + (i % 7) * 20, qty: 1 }] };
+    const idem = randomUUID();
+    let o = { status: 0, body: null as any };
+    for (let a = 0; a < 3 && (o.status === 0 || o.status >= 500); a++) {
+      if (a) { stats.retries++; await sleep(1000 * a); }
+      o = await call('POST', '/api/orders', c.token, body, { 'idempotency-key': idem });
+    }
+    if (o.status !== 201 && o.status !== 200) { stats.errors++; return; }
     stats.created++;
+    own.add(o.body.id);
+    // Webhooks are idempotent by event id, so a retry with the same event is safe too.
     const raw = JSON.stringify({ id: `evt_${randomUUID()}`, type: 'payment.succeeded', data: { order_id: o.body.id, amount: o.body.total } });
-    const t = Math.floor(Date.now() / 1000);
-    const sig = `t=${t},v1=${createHmac('sha256', SECRET).update(`${t}.${raw}`).digest('hex')}`;
-    const p = await call('POST', '/api/payments/webhook', undefined, JSON.parse(raw), { 'x-signature': sig }).catch(() => ({ status: 0 }));
+    let p = { status: 0 };
+    for (let a = 0; a < 3 && (p.status === 0 || p.status >= 500); a++) {
+      if (a) { stats.retries++; await sleep(1000 * a); }
+      const t = Math.floor(Date.now() / 1000);
+      const sig = `t=${t},v1=${createHmac('sha256', SECRET).update(`${t}.${raw}`).digest('hex')}`;
+      p = await call('POST', '/api/payments/webhook', undefined, JSON.parse(raw), { 'x-signature': sig });
+    }
     if (p.status !== 200) { stats.errors++; return; }
-    await call('POST', `/api/orders/${o.body.id}/status`, rest.token, { status: 'ACCEPTED' });
+    const move = async (status: string) => {
+      for (let a = 0; a < 3; a++) {
+        const u = await call('POST', `/api/orders/${o.body.id}/status`, rest.token, { status });
+        if (u.status === 200) return true;
+        // after a lost response the transition may already have happened
+        const cur = await call('GET', `/api/orders/${o.body.id}`, rest.token);
+        if (cur.body?.status === status || (status === 'ACCEPTED' && cur.body?.status !== 'PLACED' && cur.body?.status)) return true;
+        stats.retries++; await sleep(1000 * (a + 1));
+      }
+      return false;
+    };
+    if (!(await move('ACCEPTED'))) { stats.errors++; return; }
     await sleep(1000 + Math.random() * 3000); // "cooking"
-    const rdy = await call('POST', `/api/orders/${o.body.id}/status`, rest.token, { status: 'READY' });
-    if (rdy.status === 200) readyAt.set(o.body.id, Date.now()); else stats.errors++;
+    if (await move('READY')) readyAt.set(o.body.id, Date.now()); else stats.errors++;
   });
 
   const progress = setInterval(() => {
@@ -166,6 +190,7 @@ async function main() {
   const report = {
     seconds: Math.round((Date.now() - t0) / 1000),
     orders_created: stats.created, orders_assigned: stats.assigned, orders_delivered: stats.delivered,
+    client_retries: stats.retries, foreign_orders_delivered: stats.foreign,
     double_assignments: doubles.length, max_orders_held_by_one_rider: stats.maxLoad,
     accept_ok: stats.acceptOk, accept_rejected_409: stats.accept409, offers_ignored_to_test_timeout: stats.offersIgnored,
     ready_to_assigned_ms: { p50: pct(0.5), p95: pct(0.95), max: lat[lat.length - 1] ?? null },
