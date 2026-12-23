@@ -42,8 +42,9 @@ export async function buildApp() {
     global: true,
     max: config.rateLimitPerMinute,
     timeWindow: '1 minute',
-    redis,
-    nameSpace: 'rl:',
+    // Shared Redis counters across replicas by default; RATE_LIMIT_STORE=memory keeps them per instance
+    // (used on serverless to keep Redis round trips off every request).
+    ...(process.env.RATE_LIMIT_STORE === 'memory' ? {} : { redis, nameSpace: 'rl:' }),
     // per authenticated principal when a token is present, otherwise per IP
     keyGenerator: (req) => {
       const h = req.headers.authorization;

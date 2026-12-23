@@ -1,12 +1,15 @@
 import { Redis } from 'ioredis';
 import { config } from './config.js';
 
-const opts = { maxRetriesPerRequest: null as null, enableReadyCheck: true };
+// BullMQ requires maxRetriesPerRequest=null on its own connections.
+const queueOpts = { maxRetriesPerRequest: null as null, enableReadyCheck: true };
+// Request-path connection fails fast: a Redis hiccup becomes a 5xx in seconds instead of a hung request.
+const commandOpts = { maxRetriesPerRequest: 2, connectTimeout: 5000, commandTimeout: 4000, enableReadyCheck: true };
 
-/** General commands (GEO, hashes, publish). */
-export const redis = new Redis(config.redisUrl, opts);
-/** BullMQ needs its own connections; this factory gives one per queue/worker. */
-export const newRedis = () => new Redis(config.redisUrl, opts);
+/** General commands (GEO, hashes, publish). One per process/instance. */
+export const redis = new Redis(config.redisUrl, commandOpts);
+/** BullMQ and the pub/sub subscriber need their own connections. */
+export const newRedis = () => new Redis(config.redisUrl, queueOpts);
 
 export const keys = {
   geo: 'riders:geo',            // GEO set of ONLINE riders (member = rider id)

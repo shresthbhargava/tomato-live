@@ -1,23 +1,46 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
+  "regions": [
+    "iad1"
+  ],
   "buildCommand": "npm run build",
   "outputDirectory": "public",
   "functions": {
-    "api/index.js": { "maxDuration": 300, "includeFiles": "dist/**" },
+    "api/index.js": {
+      "maxDuration": 300,
+      "includeFiles": "dist/**"
+    },
     "api/queue.js": {
       "maxDuration": 60,
       "includeFiles": "dist/**",
-      "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "dispatch" }]
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "dispatch"
+        }
+      ]
     },
     "api/sweep.js": {
       "maxDuration": 60,
       "includeFiles": "dist/**",
-      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ]
     }
   },
   "schedules": {
-    "sweeps": { "schedule": "*/15 * * * *", "function": "api/sweep" }
+    "sweeps": {
+      "schedule": "*/15 * * * *",
+      "function": "api/sweep"
+    }
   },
-  "rewrites": [{ "source": "/(.*)", "destination": "/api/index" }]
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/api/index"
+    }
+  ]
 }

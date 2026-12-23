@@ -56,4 +56,14 @@ export async function scheduleOfferExpiry(offerId: string, orderId: string): Pro
   await publish({ kind: 'expire', offerId, orderId }, config.offerTtlSec * 1000 + 50, `expire-${offerId}`);
 }
 
+/** Re-delay an expiry that arrived before its deadline (no dedupe key: it must not collide with the first). */
+export async function scheduleOfferExpiryIn(offerId: string, orderId: string, delayMs: number): Promise<void> {
+  if (queueDriver === 'bullmq') {
+    const qq = await bullQueue();
+    await qq.add('expire', { kind: 'expire', offerId, orderId }, { delay: delayMs, jobId: `expire-${offerId}-${Date.now()}` });
+    return;
+  }
+  await publish({ kind: 'expire', offerId, orderId }, delayMs);
+}
+
 export async function closeQueue() { await bull?.close(); bull = null; }

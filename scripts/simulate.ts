@@ -20,15 +20,30 @@ const IGNORE_RATE = Number(process.env.IGNORE_RATE ?? 0.1); // riders sometimes 
 const near = { lat: Number(process.env.LAT ?? 12.9716), lng: Number(process.env.LNG ?? 77.5946) };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const http = { statuses: new Map<string, number>(), slow: 0, maxMs: 0, netErrors: 0 };
 async function call(method: string, path: string, token?: string, body?: unknown, headers: Record<string, string> = {}) {
   const raw = body === undefined ? undefined : JSON.stringify(body);
-  const res = await fetch(BASE + path, {
-    method, body: raw,
-    headers: { ...(raw ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
-  });
-  const text = await res.text();
-  let json: any; try { json = JSON.parse(text); } catch { json = text; }
-  return { status: res.status, body: json };
+  const t = Date.now();
+  try {
+    const res = await fetch(BASE + path, {
+      method, body: raw, signal: AbortSignal.timeout(15000),
+      headers: { ...(raw ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
+    });
+    const text = await res.text();
+    let json: any; try { json = JSON.parse(text); } catch { json = text; }
+    const key = `${res.status}${res.status >= 400 && json?.error?.code ? ' ' + json.error.code : ''}`;
+    http.statuses.set(key, (http.statuses.get(key) ?? 0) + 1);
+    return { status: res.status, body: json };
+  } catch (e: any) {
+    http.netErrors++;
+    const key = `net ${e?.name === 'TimeoutError' ? 'timeout' : e?.cause?.code ?? e?.message}`;
+    http.statuses.set(key, (http.statuses.get(key) ?? 0) + 1);
+    return { status: 0, body: null };
+  } finally {
+    const ms = Date.now() - t;
+    if (ms > 3000) http.slow++;
+    http.maxMs = Math.max(http.maxMs, ms);
+  }
 }
 
 interface P { lat: number; lng: number }
@@ -117,7 +132,7 @@ async function main() {
     const raw = JSON.stringify({ id: `evt_${randomUUID()}`, type: 'payment.succeeded', data: { order_id: o.body.id, amount: o.body.total } });
     const t = Math.floor(Date.now() / 1000);
     const sig = `t=${t},v1=${createHmac('sha256', SECRET).update(`${t}.${raw}`).digest('hex')}`;
-    const p = await fetch(`${BASE}/api/payments/webhook`, { method: 'POST', body: raw, headers: { 'content-type': 'application/json', 'x-signature': sig } });
+    const p = await call('POST', '/api/payments/webhook', undefined, JSON.parse(raw), { 'x-signature': sig }).catch(() => ({ status: 0 }));
     if (p.status !== 200) { stats.errors++; return; }
     await call('POST', `/api/orders/${o.body.id}/status`, rest.token, { status: 'ACCEPTED' });
     await sleep(1000 + Math.random() * 3000); // "cooking"
@@ -126,7 +141,7 @@ async function main() {
   });
 
   const progress = setInterval(() => {
-    console.log(`t=${Math.round((Date.now() - t0) / 1000)}s created=${stats.created} assigned=${stats.assigned} delivered=${stats.delivered} 409s=${stats.accept409} ignored=${stats.offersIgnored} errors=${stats.errors}`);
+    console.log(`t=${Math.round((Date.now() - t0) / 1000)}s created=${stats.created} assigned=${stats.assigned} delivered=${stats.delivered} 409s=${stats.accept409} ignored=${stats.offersIgnored} errors=${stats.errors} slow>3s=${http.slow} max=${http.maxMs}ms net=${http.netErrors}`);
   }, 5000);
 
   await Promise.all(orderFlows);
@@ -146,6 +161,7 @@ async function main() {
     accept_ok: stats.acceptOk, accept_rejected_409: stats.accept409, offers_ignored_to_test_timeout: stats.offersIgnored,
     ready_to_assigned_ms: { p50: pct(0.5), p95: pct(0.95), max: lat[lat.length - 1] ?? null },
     errors: stats.errors,
+    http_statuses: Object.fromEntries(http.statuses), slow_requests_over_3s: http.slow, slowest_request_ms: http.maxMs,
   };
   console.log(JSON.stringify(report, null, 2));
   const ok = doubles.length === 0 && stats.maxLoad <= 2 && stats.delivered === stats.created;

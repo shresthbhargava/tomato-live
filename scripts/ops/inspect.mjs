@@ -1,0 +1,14 @@
+import pg from 'pg';
+import { Redis } from 'ioredis';
+const c = new pg.Client({ connectionString: process.env.DATABASE_URL_UNPOOLED }); await c.connect();
+const q = async (s) => (await c.query(s)).rows;
+console.log(await q(`SELECT status, (rider_id IS NOT NULL) assigned, count(*)::int FROM orders WHERE created_at > now() - interval '40 minutes' GROUP BY 1,2 ORDER BY 1`));
+console.log(await q(`SELECT status, count(*)::int FROM offers WHERE created_at > now() - interval '40 minutes' GROUP BY 1`));
+console.log(await q(`SELECT max(dispatch_attempts) mx, avg(dispatch_attempts)::int av FROM orders WHERE status='READY' AND rider_id IS NULL AND created_at > now() - interval '40 minutes'`));
+console.log(await q(`SELECT count(*)::int busy FROM riders r WHERE active_orders>=capacity`));
+const r = new Redis(process.env.REDIS_URL);
+console.log('geo', await r.zcard('riders:geo'), 'online', await r.scard('riders:online'), 'awaiting', await r.zcard('orders:awaiting'), 'pendingOffers', await r.zcard('offers:pending'));
+console.log('info clients', (await r.info('clients')).split('\n').filter(l=>/connected_clients|maxclients/.test(l)).join(' '));
+console.log((await r.info('memory')).split('\n').filter(l=>/used_memory_human|maxmemory_human/.test(l)).join(' '));
+console.log('config maxclients', await r.config('GET','maxclients').catch(e=>e.message));
+await c.end(); r.disconnect();
