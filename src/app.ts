@@ -47,10 +47,14 @@ export async function buildApp() {
     ...(process.env.RATE_LIMIT_STORE === 'memory' ? {} : { redis, nameSpace: 'rl:' }),
     // per authenticated principal when a token is present, otherwise per IP
     keyGenerator: (req) => {
+      // Only a token with a valid signature earns a per-user bucket. Decoding without verifying would
+      // let anyone mint a fresh bucket per request by sending forged tokens with random subjects.
       const h = req.headers.authorization;
       if (h?.startsWith('Bearer ')) {
-        const d = jwt.decode(h.slice(7)) as jwt.JwtPayload | null;
-        if (d?.sub) return `u:${d.sub}`;
+        try {
+          const d = jwt.verify(h.slice(7), config.jwtSecret, { issuer: 'tomato-live' }) as jwt.JwtPayload;
+          if (d?.sub) return `u:${d.sub}`;
+        } catch { /* invalid token: fall through to the IP bucket */ }
       }
       return `ip:${req.ip}`;
     },

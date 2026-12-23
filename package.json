@@ -44,6 +44,10 @@
   },
   "overrides": {
     "content-disposition": "2.0.1",
-    "cookie": "1.1.1"
+    "cookie": "1.1.1",
+    "zod": "4.6.7",
+    "@vercel/queue": {
+      "minimatch": "11.0.22"
+    }
   }
 }

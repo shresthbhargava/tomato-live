@@ -8,7 +8,8 @@ import { ingestPing } from '../riders/location.js';
 
 export async function evalRoutes(app: FastifyInstance) {
   app.post('/api/eval/actors', {
-    config: { rateLimit: false },
+    // public while ENABLE_EVAL_HOOKS=true, so keep it throttled: each call can create 1000s of rows
+    config: { rateLimit: { max: config.evalRateLimitPerMinute, timeWindow: '1 minute' } },
     schema: {
       tags: ['eval'], summary: 'Test hook: create riders/restaurants/customers near a point (needs ENABLE_EVAL_HOOKS=true)',
       body: {

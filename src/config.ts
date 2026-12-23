@@ -32,6 +32,7 @@ export const config = {
   anthropicApiKey: process.env.ANTHROPIC_API_KEY ?? '',
   anthropicModel: str('ANTHROPIC_MODEL', 'claude-haiku-5-5'),
   rateLimitPerMinute: num('RATE_LIMIT_PER_MINUTE', 1200),
+  evalRateLimitPerMinute: num('EVAL_RATE_LIMIT_PER_MINUTE', 30),
   adminApiKey: process.env.ADMIN_API_KEY ?? '',
   avgSpeedKmh: num('AVG_SPEED_KMH', 22),
 };

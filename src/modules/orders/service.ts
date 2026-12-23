@@ -49,6 +49,7 @@ export function normalizeCreateBody(body: any): { restaurantId: string; items: I
   } else {
     items = [{ name: 'Thali', price: 249, qty: 1 }];
   }
+  if (items.reduce((s, it) => s + it.price * it.qty, 0) <= 0) throw badRequest('Order total must be greater than 0', { field: 'items' });
   const d = body.dropoff ?? body.delivery_location ?? body.delivery ?? body.drop ?? body.location;
   let dropoff: Point | undefined;
   if (d !== undefined) {

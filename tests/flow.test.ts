@@ -29,6 +29,25 @@ describe('auth, validation, errors', () => {
     const r2 = await call('POST', `/api/riders/${a.customers[0].id}/location`, { token: a.customers[0].token, body: { lat: 999, lng: 0 } });
     expect(r2.status).toBe(403);
   });
+  it('rate-limits forged tokens by IP: a fake subject does not earn its own bucket', async () => {
+    const forge = () => {
+      const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
+      return `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: randomUUID(), role: 'customer', iss: 'tomato-live' })}.c2ln`;
+    };
+    // /api/auth/admin-token (the brute-force target) allows 10/min. Twenty guesses, each with a forged
+    // token naming a different subject, must still share one IP bucket and hit 429.
+    const res = await Promise.all(Array.from({ length: 20 }, () =>
+      call('POST', '/api/auth/admin-token', { token: forge(), headers: { 'x-forwarded-for': '203.0.113.77' }, body: { api_key: 'guess' } })));
+    const codes = res.map((r) => r.status);
+    expect(codes.filter((c) => c === 429).length).toBeGreaterThanOrEqual(10);
+    expect(codes.filter((c) => c !== 401 && c !== 429)).toEqual([]);
+  });
+  it('rejects an order whose total is 0', async () => {
+    const a = await actors(0);
+    const r = await call('POST', '/api/orders', { token: a.customers[0].token, headers: { 'idempotency-key': randomUUID() }, body: { restaurant_id: a.restaurants[0].id, items: [{ name: 'Free', price: 0, qty: 1 }] } });
+    expect(r.status).toBe(400);
+    expect(r.body.error.code).toBe('VALIDATION_ERROR');
+  });
   it('serves OpenAPI at /docs', async () => {
     const r = await call('GET', '/docs/json');
     expect(r.status).toBe(200);

@@ -202,12 +202,13 @@ export async function acceptOffer(riderId: string, offerId: string) {
   try {
     out = await withTx(async (c) => {
       const ord = (await c.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [peek.order_id])).rows[0];
-      const off = (await c.query('SELECT * FROM offers WHERE id=$1 FOR UPDATE', [offerId])).rows[0];
+      // expired is computed by the DB clock, the same clock that set expires_at and lists offers
+      const off = (await c.query('SELECT *, (expires_at <= now()) AS expired FROM offers WHERE id=$1 FOR UPDATE', [offerId])).rows[0];
       if (off.status !== 'PENDING') {
         throw conflict(off.status === 'EXPIRED' ? 'OFFER_EXPIRED' : 'OFFER_NOT_PENDING',
           `Offer is ${off.status.toLowerCase()}`, { offer_status: off.status });
       }
-      if (new Date(off.expires_at).getTime() <= Date.now()) {
+      if (off.expired) {
         // accepted after the 30s window but before the expiry job ran: expire it now, reject the accept
         await c.query(`UPDATE offers SET status='EXPIRED', responded_at=now() WHERE id=$1`, [offerId]);
         await logEvent(c, ord.id, 'OFFER_EXPIRED', null, null, null, { offer_id: offerId, rider_id: riderId, late_accept: true });

@@ -12,6 +12,7 @@ export default defineConfig({
       ENABLE_EVAL_HOOKS: 'true',
       OFFER_TTL_SECONDS: '2',
       RATE_LIMIT_PER_MINUTE: '100000',
+      EVAL_RATE_LIMIT_PER_MINUTE: '100000',
       WEBHOOK_SECRET: 'whsec_aiopen_r2_test',
       ANTHROPIC_API_KEY: '',
       ADMIN_API_KEY: 'test-admin-key',
