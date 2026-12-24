@@ -62,13 +62,9 @@
    */
   function createMap(svg, center, spanKm = 3.2) {
     svg.innerHTML = '';
-    const defs = el('defs', {}, svg);
-    const f = el('filter', { id: svg.id + '-glow', x: '-50%', y: '-50%', width: '200%', height: '200%' }, defs);
-    el('feGaussianBlur', { stdDeviation: 3, result: 'b' }, f);
-    const m = el('feMerge', {}, f); el('feMergeNode', { in: 'b' }, m); el('feMergeNode', { in: 'SourceGraphic' }, m);
     const L = {};
     for (const name of ['roads', 'routes', 'places', 'riders', 'labels']) L[name] = el('g', {}, svg);
-    const map = { center, svg, layers: L, glow: `url(#${svg.id}-glow)` };
+    const map = { center, svg, layers: L };
     const k = 300 / spanKm;
     map.proj = (p) => ({
       x: 300 + (p.lng - center.lng) * 111.32 * Math.cos(center.lat * Math.PI / 180) * k,
@@ -189,7 +185,7 @@
     const t0 = new Date(events[0].created_at).getTime();
     const tEnd = Math.max(new Date(events[events.length - 1].created_at).getTime(), path.length ? path[path.length - 1].t : 0);
     const dur = Math.max(1000, tEnd - t0);
-    $('#rp-sub', R).textContent = `${events.length} events · ${path.length} rider positions · ${secs(dur)} from order to ${order.status.toLowerCase()}`;
+    $('#rp-sub', R).textContent = `${secs(dur)} from order to ${order.status.toLowerCase()}, ${events.length} events and ${path.length} recorded rider positions`;
 
     const mid = { lat: (order.pickup.lat + order.dropoff.lat) / 2, lng: (order.pickup.lng + order.dropoff.lng) / 2 };
     const pts = [order.pickup, order.dropoff, ...path];
@@ -230,7 +226,7 @@
       const done = path.filter((p) => p.t <= t0 + cur).map(map.proj);
       const pos = riderAt(cur);
       if (pos) done.push(map.proj(pos));
-      if (done.length > 1) el('polyline', { points: done.map((p) => `${p.x},${p.y}`).join(' '), fill: 'none', stroke: 'var(--go)', 'stroke-width': 3, 'stroke-linejoin': 'round', filter: map.glow }, g);
+      if (done.length > 1) el('polyline', { points: done.map((p) => `${p.x},${p.y}`).join(' '), fill: 'none', stroke: 'var(--go)', 'stroke-width': 3, 'stroke-linejoin': 'round' }, g);
       map.layers.riders.innerHTML = '';
       if (pos) riderDot(map.layers.riders, map.proj(pos), 'assigned');
       let last = -1; items.forEach((it, i) => { if (it.at <= cur) last = i; });

@@ -32,7 +32,6 @@
 <body>
 <header class="bar"><div class="bar-in">
   <a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="22" r="15" style="fill:var(--primary)"/><path d="M20 8c-2-4-6-4-8-3 3 0 5 2 6 4-3-1-6 0-7 2 3-1 6 0 8 1 2-1 5-2 8-1-1-2-4-3-7-2 1-2 3-4 6-4-2-1-6-1-6 3z" style="fill:var(--go)"/></svg><b>Tomato Live</b></a>
-  <span class="live">Live backend</span>
   <nav class="tabs" aria-label="Demos">
     <a href="/">One order</a>
     <a href="/city" aria-current="page">Live city</a>
@@ -112,11 +111,11 @@
     <div class="panel">
       <h2>What to watch for</h2>
       <ol class="how">
-        <li><b>Nearest first.</b> A yellow ring marks the rider holding an offer; the dashed line runs to the kitchen. It should be the closest free rider.</li>
-        <li><b>The 30-second window.</b> Turn the answer rate down and watch expired offers move on to the next rider.</li>
-        <li><b>Batching.</b> A carrying rider near a second pickup on the same route gets it, and the log says “batched”.</li>
-        <li><b>The two green zeros.</b> They come from the database: accepted offers per order, and active orders per rider against capacity.</li>
-        <li><b>Replay.</b> Any delivered order can be replayed: its event timeline and the route its rider took.</li>
+        <li>The rider with a yellow ring holds an offer, and the dashed line runs to its kitchen. It should be the closest free rider.</li>
+        <li>Turn the answer rate down: unanswered offers expire after 30 seconds and move to the next rider.</li>
+        <li>A rider already carrying an order can be given a second pickup on the same route. The log calls it “batched”.</li>
+        <li>Double assignments and riders over capacity should stay at 0. Both are counted in the database, not in this page.</li>
+        <li>Press Replay on a delivered order to see its timeline and the route its rider took.</li>
       </ol>
     </div>
   </section>
@@ -323,10 +322,10 @@
         el('line', { x1: p.x, y1: p.y, x2: k.x, y2: k.y, stroke: 'var(--accent)', 'stroke-width': 1.5, 'stroke-dasharray': '4 5' }, L.routes);
       }
       if (r.tasks.length) {
-        // the leg being ridden glows; the stops after it are a faint dashed plan
+        // the leg being ridden is solid; the stops after it are a faint dashed plan
         const pts = [p, ...r.tasks.map((t) => P(t.to))];
         if (pts.length > 2) el('polyline', { points: pts.slice(1).map((q) => `${q.x},${q.y}`).join(' '), fill: 'none', stroke: 'var(--go)', 'stroke-width': 1, 'stroke-dasharray': '3 5', opacity: .45 }, L.routes);
-        el('line', { x1: pts[0].x, y1: pts[0].y, x2: pts[1].x, y2: pts[1].y, stroke: 'var(--go)', 'stroke-width': 2.5, filter: S.map.glow }, L.routes);
+        el('line', { x1: pts[0].x, y1: pts[0].y, x2: pts[1].x, y2: pts[1].y, stroke: 'var(--go)', 'stroke-width': 2.5 }, L.routes);
       }
       const state = !r.online ? 'offline' : r.tasks.length ? 'assigned' : o ? 'offered' : 'free';
       riderDot(L.riders, p, state, r.label + (o && o.offer ? ' ' + o.offer.expires_in_seconds + 's' : ''));
