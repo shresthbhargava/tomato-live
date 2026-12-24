@@ -17,6 +17,7 @@ export const keys = {
   geo: 'riders:geo',            // GEO set of ONLINE riders (member = rider id)
   lastSeen: 'riders:lastseen',  // ZSET rider id -> last ping epoch ms
   riderLoc: (id: string) => `rider:${id}:loc`, // HASH lat,lng,ts,speed,heading
+  orderPath: (id: string) => `order:${id}:path`, // LIST of [ts, lat, lng] while a rider carries the order (replay)
   riderOrders: (id: string) => `rider:${id}:orders`, // SET of active order ids (for fan-out of pings)
   orderChannel: (id: string) => `order:${id}:events`,
 };

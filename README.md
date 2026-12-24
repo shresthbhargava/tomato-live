@@ -22,15 +22,17 @@ Design, data model and trade-offs are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Demo console
 
-Open https://tomato-live-peach.vercel.app and press **Play the whole journey**, or click through the steps yourself. The page drives the real API on a live map:
-- sets up a neighbourhood (one restaurant, one customer, six riders);
-- places an order twice with one `Idempotency-Key`, and gets one order back;
-- shows the kitchen being refused before payment, then pays through the signed webhook;
-- shows the timed offer going to the nearest rider, and a double-tapped accept where only one tap wins;
-- rides to the customer with the ETA updating live over SSE;
-- asks support about the order.
+https://tomato-live-peach.vercel.app has three pages, all driving the real API:
 
-It is one static file, `web/index.html`, embedded at build time. Its look comes from the [Swiss Red](https://21st.dev/community/themes/swiss-red) theme on 21st.dev (by serafimcloud): the theme's shadcn tokens are pasted in as they are, and every colour on the page, map included, points at one of them. Paying uses `POST /api/eval/pay`: the server signs the webhook so the browser never holds the secret, and it is enabled only when `ENABLE_EVAL_HOOKS=true`. `theme/tomato-live-theme.css` is its palette as shadcn tokens (light and dark), published on 21st.dev as [Tomato Live](https://21st.dev/community/themes/tomato-live-1798092056694).
+| Page | What it shows |
+|---|---|
+| [`/`](https://tomato-live-peach.vercel.app) **One order** | Press **Play the whole journey**: idempotent checkout (sent twice, one order), the kitchen refused before payment, the signed webhook, the 30 s offer to the nearest rider with a double-tapped accept, the ride with a live ETA over SSE, grounded support, then **Replay this order**. |
+| [`/city`](https://tomato-live-peach.vercel.app/city) **Live city** | 10 riders, 4 kitchens and a rush of 20 orders. The browser plays the riders and kitchens; the server dispatches. Live counters read from the database: time from ready to first offer (median, p95), expired offers re-dispatched, surge, and two that must stay at zero: double assignments (accepted offers per order) and riders over capacity. Turn the riders' answer rate down to watch expiry and re-dispatch; carrying riders pick up batched orders. Any delivered order can be replayed. |
+| [`/race`](https://tomato-live-peach.vercel.app/race) **Race lab** | Three races fired at the same instant, each verified in the database afterwards: 20 identical checkouts (1 order), one payment event delivered 20 times (applied once), and 70 accept taps on one offer, 40 from its rider and 30 from other riders (1 assignment; the rest get 409 or 404). |
+
+**Replay.** While a rider carries an order, each location ping is also appended to a capped Redis list for that order (600 points, kept 24 h), in the same round trip that fans the ping out to SSE. `GET /api/orders/:id/replay` returns the event timeline plus that route, and the console scrubs through both.
+
+The pages are plain HTML, CSS and JS in `web/` (no build step), embedded into the function bundle at build time. Their colours are the dark tokens of the [Swiss Red](https://21st.dev/community/themes/swiss-red) theme on 21st.dev (by serafimcloud), used as published. Demo-only hooks (`/api/eval/*`) exist only when `ENABLE_EVAL_HOOKS=true`: `/api/eval/pay` signs the webhook on the server so the browser never holds the secret, and `/api/eval/city` returns state for eval-created actors only (their names start with `eval-`).
 
 ## Quick start (local)
 
@@ -135,7 +137,10 @@ All errors use one shape: `{"error": {"code": "ILLEGAL_TRANSITION", "message": "
 | `POST /api/payments/webhook` | provider (HMAC) | `X-Signature: t=<unix>,v1=<hex>`. Returns `400` for a bad or stale signature; a replayed event id returns `200 {"duplicate": true}`. |
 | `POST /api/support/ask` | customer / admin | `{question, order_id?}` |
 | `GET /api/ops/delays`, `GET /api/ops/surge` | admin | Delay reasons across active orders; current surge factor |
+| `GET /api/orders/:id/replay` | as GET | Event timeline plus the rider's recorded route (24 h) |
 | `POST /api/eval/actors` | none (flag-gated) | Test hook |
+| `POST /api/eval/pay` | customer (flag-gated) | Demo checkout: signs a `payment.succeeded` event and sends it through the real webhook; `copies` (≤ 25) delivers the same event that many times at once |
+| `POST /api/eval/city` | none (flag-gated) | Live state of eval-created riders, kitchens and orders (pending offer, timings, offer counts) for the Live city page |
 
 ### State machine
 
@@ -193,7 +198,7 @@ A `payment.succeeded` event marks the order `PAID`. The restaurant can accept on
 | G1 | Integration tests for dispatch races | Done |
 | G2 | Simulator (200–300 orders, 100 moving riders), PASS locally and against the live URL | Done |
 | Bonus | Batching 2 orders on one route, surge-aware radius and batching, Redis-backed rate limiting, offer reject | Done |
-| Frontend | Minimal SSE viewer at `/` | Minimal |
+| Frontend | Demo console: one-order journey, live city ops view, race lab, order replay | Done |
 
 ## Deployment
 
@@ -237,6 +242,7 @@ SSE streams on Vercel Functions last up to 300 s (`maxDuration`). EventSource th
 | 2026-12-23 | Claude Code (agent-skills code-review / security skills) | Reviewed its own code on five axes. Found and fixed: rate-limit key taken from an unverified JWT (forged tokens bypassed the 10/min admin-key limit); accept window compared the DB clock with the function clock; unthrottled public eval hook; zero-total orders allowed; 5 dependency advisories (zod, minimatch) | Regression test for each fix (41/41), the rate-limit test mutation-checked against the old code, `npm audit` clean, live check: forged guesses get 429 after 10 |
 | 2026-12-23 | Claude Code | Added short-lived, order-bound SSE tracking tokens (`POST /api/orders/:id/track-token`) so stream URLs don't carry the 30-day login token; updated the landing viewer | Tests for order binding, refusal as a login token, expiry and backward compatibility; both guards mutation-checked |
 | 2026-12-24 | Claude Code (frontend-design, 21st check / design-sync skills) | Built the demo console (`web/index.html`) and `POST /api/eval/pay`; exported the palette as a shadcn theme file | Ran the whole journey in a browser locally and on the live URL; fixed 6 UI bugs found that way; 43/43 tests |
+| 2026-12-24 | Claude Code (frontend-design skill, 21st theme) | Built the Live city ops view, the Race lab and order replay; added `/api/orders/:id/replay`, `/api/eval/city` and `copies` on `/api/eval/pay`; moved the console to the Swiss Red dark tokens with shared CSS/JS | 4 new tests (47/47); ran each page in a browser locally: 20-order rush with re-dispatches and replays, all three races verified in the database; fixed 3 UI bugs found that way (clock skew, sub-second units, status labels) |
 
 Prompts given to the AI: the full brief, then "continue", "create and push", "do all", "no railway", "rework for Hobby".
 

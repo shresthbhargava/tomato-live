@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tomato Live: race lab</title>
+<meta name="description" content="Fire duplicate and concurrent requests at the Tomato Live backend and watch exactly one win.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/shared.css">
+<style>
+  .lab { max-width: 1320px; margin: 0 auto; padding: 18px 24px 48px; display: grid; gap: 20px; }
+  .run { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .run p { margin: 0; color: var(--muted-foreground); font-size: 14.5px; }
+  .race { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 24px; align-items: start; }
+  .race h2 { font-size: 20px; }
+  .race .what { color: var(--muted-foreground); font-size: 14.5px; margin: 6px 0 0; }
+  .race .rule { margin: 12px 0 0; font-size: 14px; color: var(--muted-foreground); border-left: 2px solid var(--line-strong); padding-left: 10px; }
+  .race .rule b { color: var(--foreground); font-weight: 600; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, 20px); gap: 4px; min-height: 48px; }
+  .cell { width: 20px; height: 20px; border: 1px solid var(--line); }
+  .cell.win { background: var(--go); border-color: var(--go); }
+  .cell.dup { border-color: var(--foreground); }
+  .cell.dup::after { content: ''; display: block; margin: 8px 4px; height: 2px; background: var(--foreground); }
+  .cell.foreign { border-color: var(--muted-foreground); border-style: dashed; }
+  .cell.bad { background: var(--stop); border-color: var(--stop); }
+  @media (prefers-reduced-motion: no-preference) { .cell { transition: background .15s, border-color .15s; } }
+  .key { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted-foreground); margin-top: 10px; }
+  .key span { display: inline-flex; align-items: center; gap: 6px; }
+  .key .cell { width: 14px; height: 14px; }
+  .key .cell.dup::after { margin: 5px 2px; }
+  .verdict { margin-top: 12px; font-size: 15px; min-height: 24px; }
+  .verdict b { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; display: block; }
+  .verdict.ok b { color: var(--go); }
+  .verdict.fail b { color: var(--stop); }
+  .verdict span { color: var(--muted-foreground); }
+  @media (max-width: 900px) { .race { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header class="bar"><div class="bar-in">
+  <a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="22" r="15" style="fill:var(--primary)"/><path d="M20 8c-2-4-6-4-8-3 3 0 5 2 6 4-3-1-6 0-7 2 3-1 6 0 8 1 2-1 5-2 8-1-1-2-4-3-7-2 1-2 3-4 6-4-2-1-6-1-6 3z" style="fill:var(--go)"/></svg><b>Tomato Live</b></a>
+  <span class="live">Live backend</span>
+  <nav class="tabs" aria-label="Demos">
+    <a href="/">One order</a>
+    <a href="/city">Live city</a>
+    <a href="/race" aria-current="page">Race lab</a>
+  </nav>
+  <nav class="bar-links" aria-label="API"><a href="/docs">API docs</a><a href="/health">Health</a><a href="https://github.com/shresthbhargava/tomato-live">Source</a></nav>
+</div></header>
+
+<section class="intro">
+  <h1>Hit it with duplicates. Exactly one wins.</h1>
+  <p>Real apps retry, providers re-send webhooks, and riders double-tap. Each race below fires its requests at the same instant from your browser and then checks the result in the database.</p>
+</section>
+
+<main class="lab">
+  <div class="run panel">
+    <button class="primary" id="run">Run all three races</button>
+    <p id="status">Creates one kitchen, one customer and four riders right next to it, then runs the races in order.</p>
+  </div>
+
+  <section class="panel race" data-race="order">
+    <div>
+      <h2>1. One checkout, sent 20 times</h2>
+      <p class="what">The same order body with the same Idempotency-Key, 20 requests at once, as a phone on a bad network would retry.</p>
+      <p class="rule"><b>Guarded by</b> a primary key on (customer, key) and a stored request hash: the first insert wins, every other request gets the same order back.</p>
+    </div>
+    <div>
+      <div class="grid" aria-hidden="true"></div>
+      <div class="key"><span><i class="cell win"></i>new order created</span><span><i class="cell dup"></i>same order returned / refused as duplicate</span><span><i class="cell bad"></i>error</span></div>
+      <div class="verdict" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <section class="panel race" data-race="pay">
+    <div>
+      <h2>2. One payment, delivered 20 times</h2>
+      <p class="what">The server signs one payment.succeeded event and delivers it to the real webhook 20 times at once, as a provider’s retries would.</p>
+      <p class="rule"><b>Guarded by</b> the HMAC signature check, then a primary key on the event id: one delivery applies the payment, the other 19 are recognised as duplicates.</p>
+    </div>
+    <div>
+      <div class="grid" aria-hidden="true"></div>
+      <div class="key"><span><i class="cell win"></i>applied</span><span><i class="cell dup"></i>duplicate, ignored</span><span><i class="cell bad"></i>error</span></div>
+      <div class="verdict" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <section class="panel race" data-race="accept">
+    <div>
+      <h2>3. One offer, 70 taps</h2>
+      <p class="what">The rider who got the offer taps accept 40 times at once, while the three other riders try to accept the same offer 10 times each.</p>
+      <p class="rule"><b>Guarded by</b> row locks taken in a fixed order (order, offer, rider), a conditional update that only assigns an order with no rider, and a unique index allowing one accepted offer per order.</p>
+    </div>
+    <div>
+      <div class="grid" aria-hidden="true"></div>
+      <div class="key"><span><i class="cell win"></i>assigned</span><span><i class="cell dup"></i>refused: already taken</span><span><i class="cell foreign"></i>refused: not their offer</span><span><i class="cell bad"></i>error</span></div>
+      <div class="verdict" aria-live="polite"></div>
+    </div>
+  </section>
+</main>
+
+<script src="/shared.js"></script>
+<script>
+(() => {
+  const { $, sleep, uuid, api, errText, jitter } = TL;
+  const A = {};
+  const status = (t) => { $('#status').textContent = t; };
+  const box = (name) => $(`[data-race="${name}"]`);
+
+  function cells(name, n) {
+    const g = $('.grid', box(name)); g.innerHTML = '';
+    return Array.from({ length: n }, () => { const c = document.createElement('i'); c.className = 'cell'; g.appendChild(c); return c; });
+  }
+  function verdict(name, ok, headline, detail) {
+    const v = $('.verdict', box(name));
+    v.className = 'verdict ' + (ok ? 'ok' : 'fail');
+    v.innerHTML = '<b></b><span></span>';
+    v.querySelector('b').textContent = headline; v.querySelector('span').textContent = detail;
+  }
+  const count = (arr, f) => arr.filter(f).length;
+  const ms = (rs) => Math.round(Math.max(...rs.map((r) => r.ms)));
+
+  async function setup() {
+    const near = TL.randomCenter();
+    const r = await api('POST', '/api/eval/actors', { body: { riders: 4, restaurants: 1, customers: 1, near, rider_capacity: 2 } });
+    if (r.status !== 201) throw new Error('Could not create the actors: ' + errText(r) + '. The test hooks may be off on this deployment.');
+    A.kitchen = r.data.restaurants[0]; A.customer = r.data.customers[0]; A.riders = r.data.riders;
+    const k = (await api('POST', '/api/eval/city', { body: { restaurants: [A.kitchen.id] } })).data.restaurants[0];
+    A.kitchenPos = { lat: k.lat, lng: k.lng };
+    // all four riders within ~600 m of the kitchen, so any of them could be "nearest"
+    await Promise.all(A.riders.map((x) => api('POST', `/api/riders/${x.id}/location`, { token: x.token, body: { ...jitter(A.kitchenPos, 0.6), speed_kmh: 20 } })));
+    A.dropoff = jitter(A.kitchenPos, 2);
+  }
+
+  async function raceOrder() {
+    const N = 20, cs = cells('order', N), key = uuid();
+    const body = { restaurant_id: A.kitchen.id, items: [{ name: 'Masala dosa', price: 120, qty: 1 }], dropoff: A.dropoff };
+    const rs = await Promise.all(cs.map(async (c) => {
+      const r = await api('POST', '/api/orders', { token: A.customer.token, body, headers: { 'idempotency-key': key } });
+      c.className = 'cell ' + (r.status === 201 ? 'win' : r.status === 200 || r.status === 409 ? 'dup' : 'bad');
+      return r;
+    }));
+    const ids = new Set(rs.filter((r) => r.status === 200 || r.status === 201).map((r) => r.data.id));
+    A.order = rs.find((r) => r.status === 201 || r.status === 200)?.data;
+    const created = count(rs, (r) => r.status === 201), same = count(rs, (r) => r.status === 200), busy = count(rs, (r) => r.status === 409);
+    verdict('order', ids.size === 1 && created === 1,
+      ids.size === 1 ? `1 order, not ${N}` : `${ids.size} different orders`,
+      `${created} created it, ${same} got the same order back${busy ? `, ${busy} were told it was still being created (409)` : ''}. All ${N} answered within ${ms(rs)} ms.`);
+    if (!A.order) throw new Error('No order was created');
+  }
+
+  async function racePay() {
+    const N = 20, cs = cells('pay', N);
+    const r = await api('POST', '/api/eval/pay', { token: A.customer.token, body: { order_id: A.order.id, copies: N } });
+    if (r.status !== 200) throw new Error('Payment race failed: ' + errText(r));
+    const ds = r.data.deliveries;
+    ds.forEach((d, i) => { cs[i].className = 'cell ' + (d.status === 200 ? (d.duplicate ? 'dup' : 'win') : 'bad'); });
+    const applied = count(ds, (d) => d.status === 200 && !d.duplicate);
+    const order = await api('GET', `/api/orders/${A.order.id}`, { token: A.customer.token });
+    const paid = order.data && order.data.payment_status === 'PAID';
+    verdict('pay', applied === 1 && paid,
+      applied === 1 ? 'Paid once' : `Applied ${applied} times`,
+      `${applied} delivery applied the payment, ${count(ds, (d) => d.duplicate)} were duplicates. The order now reads payment ${order.data ? order.data.payment_status.toLowerCase() : 'unknown'}.`);
+  }
+
+  async function raceAccept() {
+    status('Kitchen accepts and marks the order ready, then the server offers it to the nearest rider…');
+    for (const s of ['ACCEPTED', 'READY']) {
+      const r = await api('POST', `/api/orders/${A.order.id}/status`, { token: A.kitchen.token, body: { status: s } });
+      if (r.status !== 200) throw new Error(`Could not mark ${s.toLowerCase()}: ${errText(r)}`);
+    }
+    let offer = null;
+    for (let i = 0; i < 40 && !offer; i++) {
+      const c = await api('POST', '/api/eval/city', { body: { orders: [A.order.id] } });
+      offer = c.data && c.data.orders[0] && c.data.orders[0].offer;
+      if (!offer) await sleep(500);
+    }
+    if (!offer) throw new Error('No offer arrived within 20 seconds');
+    const holder = A.riders.find((x) => x.id === offer.rider_id);
+    const others = A.riders.filter((x) => x !== holder);
+    const taps = [...Array(40).fill(holder), ...others.flatMap((x) => Array(10).fill(x))].sort(() => Math.random() - 0.5);
+    const cs = cells('accept', taps.length);
+    status('Firing 70 taps at once…');
+    const rs = await Promise.all(taps.map(async (rider, i) => {
+      const r = await api('POST', `/api/riders/${rider.id}/offers/${offer.id}/accept`, { token: rider.token });
+      cs[i].className = 'cell ' + (r.status === 200 ? 'win' : r.status === 409 ? 'dup' : r.status === 404 ? 'foreign' : 'bad');
+      return { ...r, holder: rider === holder };
+    }));
+    // check the database, not the responses
+    const c = await api('POST', '/api/eval/city', { body: { orders: [A.order.id], riders: A.riders.map((x) => x.id) } });
+    const o = c.data.orders[0];
+    const carrying = c.data.riders.filter((x) => x.active_orders > 0);
+    const wins = count(rs, (r) => r.status === 200);
+    const codes = {};
+    rs.filter((r) => r.status === 409).forEach((r) => { const k = r.data && r.data.error ? r.data.error.code : '409'; codes[k] = (codes[k] || 0) + 1; });
+    const ok = wins === 1 && o.offers_accepted === 1 && o.rider_id === holder.id && carrying.length === 1 && carrying[0].active_orders === 1;
+    verdict('accept', ok,
+      ok ? '1 rider, 1 assignment' : 'Something slipped through',
+      `${wins} tap won. ${Object.entries(codes).map(([k, v]) => `${v} got 409 ${k}`).join(', ')}; ${count(rs, (r) => r.status === 404)} taps by other riders got 404. In the database: ${o.offers_accepted} accepted offer, ${carrying.length} rider carrying it, active orders ${carrying.map((x) => x.active_orders).join(', ') || 0}.`);
+  }
+
+  $('#run').addEventListener('click', async () => {
+    const b = $('#run'); b.disabled = true; b.textContent = 'Running…';
+    document.querySelectorAll('.verdict').forEach((v) => { v.className = 'verdict'; v.textContent = ''; });
+    try {
+      status('Creating a kitchen, a customer and four riders…'); await setup();
+      status('Race 1: 20 identical checkouts…'); await raceOrder(); await sleep(700);
+      status('Race 2: 20 deliveries of one payment…'); await racePay(); await sleep(700);
+      await raceAccept();
+      status('Done. Run again for a fresh set of actors.');
+    } catch (e) { status(String(e.message || e)); }
+    finally { b.disabled = false; b.textContent = 'Run all three races again'; }
+  });
+})();
+</script>
+</body>
+</html>

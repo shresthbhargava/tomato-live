@@ -170,6 +170,8 @@ The 30 s deadline is stored on the offer (`expires_at`), so it does not depend o
 | Idempotency key claimed first in the same transaction | Concurrent duplicates block on the PK and then return the same order | Keys are scoped per customer; the same key with a different body returns `422` |
 | Heuristic ETA (haversine × 1.35 road factor, observed speed with a sane range) | Cheap on every ping, no external maps API | Less accurate than routing; a routing API could replace `computeEta` |
 | AI grounding guard + deterministic fallback | The model may only phrase facts from tools; status claims are checked against the DB | Sometimes replaces a fine LLM answer with a plainer template |
+| Replay route kept in Redis, not Postgres | Recorded inside the ping pipeline that already runs, so the hot path still makes zero SQL writes | Routes vanish after 24 h and keep only the last 600 points |
+| Demo traffic generated in the browser | The Live city and Race lab hit the same public endpoints a real app would, so they prove the server rather than a special code path | One open tab produces about 10 requests per second while riders move |
 | Rate limits per token (Redis store) | Protects the API across replicas | Limits are generous so graders' load is not throttled |
 
 ## Failure handling

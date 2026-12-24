@@ -5,6 +5,16 @@ import { keys, redis } from '../../redis.js';
 import { computeEta } from '../tracking/eta.js';
 import { publishOrderEvent } from '../tracking/bus.js';
 
+/** Replay keeps the last 600 positions of each order's ride, for 24 hours. */
+const PATH_MAX_POINTS = 600;
+const PATH_TTL_SEC = 24 * 3600;
+
+/** The rider's route while carrying this order: [{ t, lat, lng }], oldest first. */
+export async function getOrderPath(orderId: string): Promise<{ t: number; lat: number; lng: number }[]> {
+  const raw = await redis.lrange(keys.orderPath(orderId), 0, -1);
+  return raw.map((r) => { const [t, lat, lng] = JSON.parse(r); return { t, lat, lng }; });
+}
+
 export interface Ping extends Point { speed_kmh?: number; heading?: number; accuracy_m?: number }
 
 /**
@@ -38,11 +48,16 @@ export async function ingestPing(riderId: string, p: Ping): Promise<{ online: bo
 
 /** Push the new position + recomputed ETA to every order this rider is carrying. */
 async function fanOutLocation(riderId: string, p: Ping, orderIds: string[]) {
+  // same round trip: read each order's cached geo and append this ping to its replay path
+  const point = JSON.stringify([Date.now(), Math.round(p.lat * 1e6) / 1e6, Math.round(p.lng * 1e6) / 1e6]);
   const pipe = redis.pipeline();
-  for (const id of orderIds) pipe.hgetall(`order:${id}:geo`);
-  const geos = (await pipe.exec()) ?? [];
+  for (const id of orderIds) {
+    pipe.hgetall(`order:${id}:geo`);
+    pipe.rpush(keys.orderPath(id), point).ltrim(keys.orderPath(id), -PATH_MAX_POINTS, -1).expire(keys.orderPath(id), PATH_TTL_SEC);
+  }
+  const res = (await pipe.exec()) ?? [];
   await Promise.all(orderIds.map(async (id, i) => {
-    const g = geos[i]?.[1] as Record<string, string> | undefined;
+    const g = res[i * 4]?.[1] as Record<string, string> | undefined;
     if (!g || !g.status) return;
     const eta = computeEta({
       status: g.status,

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { badRequest } from '../../errors.js';
 import { auth } from '../auth/auth.js';
-import { getRiderLocation } from '../riders/location.js';
+import { getOrderPath, getRiderLocation } from '../riders/location.js';
 import { computeEta } from '../tracking/eta.js';
 import { classifyDelay } from '../support/delays.js';
 import { orderJson } from './serialize.js';
@@ -69,6 +69,25 @@ export async function orderRoutes(app: FastifyInstance) {
     assertCanView(req.user!, o);
     const events = await q('SELECT type, from_status, to_status, actor_role, data, created_at FROM order_events WHERE order_id=$1 ORDER BY id', [o.id]);
     return { events };
+  });
+
+  app.get('/api/orders/:id/replay', {
+    onRequest: auth(),
+    schema: {
+      tags: ['orders'], security, params: idParam, summary: 'Replay an order: its event timeline plus the rider route',
+      description: 'The route is recorded from rider pings while the rider carries the order, kept for 24 hours (last 600 points).',
+    },
+  }, async (req) => {
+    const o = await getOrderRow((req.params as any).id);
+    assertCanView(req.user!, o);
+    const [events, path] = await Promise.all([
+      q('SELECT type, from_status, to_status, actor_role, data, created_at FROM order_events WHERE order_id=$1 ORDER BY id', [o.id]),
+      getOrderPath(o.id),
+    ]);
+    return {
+      order: { id: o.id, status: o.status, rider_id: o.rider_id, pickup: { lat: o.pickup_lat, lng: o.pickup_lng }, dropoff: { lat: o.drop_lat, lng: o.drop_lng } },
+      events, path,
+    };
   });
 
   app.get('/api/orders/:id/delay', {

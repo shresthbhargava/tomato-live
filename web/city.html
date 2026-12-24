@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tomato Live: live city</title>
+<meta name="description" content="A whole neighbourhood of riders, kitchens and orders, dispatched live by the Tomato Live backend.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/shared.css">
+<style>
+  .statbar { max-width: 1320px; margin: 0 auto; padding: 18px 24px 0; }
+  .controls { display: grid; gap: 14px; }
+  .controls .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .controls label { font-size: 14px; color: var(--muted-foreground); display: flex; align-items: center; gap: 8px; }
+  .controls select { font: inherit; font-size: 14px; background: var(--input); color: var(--foreground); border: 1px solid var(--line-strong); padding: 5px 8px; }
+  .hint { font-size: 14px; color: var(--muted-foreground); margin: 0; }
+  .board { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .board th { text-align: left; font-weight: 600; color: var(--muted-foreground); font-size: 12.5px; padding: 0 8px 6px 0; border-bottom: 1px solid var(--line); }
+  .board td { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  .board td.n { font-weight: 700; width: 38px; }
+  .board td.t { color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .board button { font-size: 12.5px; padding: 2px 8px; border-color: var(--line); }
+  .board-wrap { max-height: 360px; overflow: auto; margin-top: 12px; }
+  .empty-board { color: var(--muted-foreground); font-size: 14px; padding: 8px 0; }
+  .how { margin: 0; padding-left: 18px; color: var(--muted-foreground); font-size: 14.5px; }
+  .how li + li { margin-top: 6px; }
+  .how b { color: var(--foreground); font-weight: 600; }
+</style>
+</head>
+<body>
+<header class="bar"><div class="bar-in">
+  <a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="22" r="15" style="fill:var(--primary)"/><path d="M20 8c-2-4-6-4-8-3 3 0 5 2 6 4-3-1-6 0-7 2 3-1 6 0 8 1 2-1 5-2 8-1-1-2-4-3-7-2 1-2 3-4 6-4-2-1-6-1-6 3z" style="fill:var(--go)"/></svg><b>Tomato Live</b></a>
+  <span class="live">Live backend</span>
+  <nav class="tabs" aria-label="Demos">
+    <a href="/">One order</a>
+    <a href="/city" aria-current="page">Live city</a>
+    <a href="/race">Race lab</a>
+  </nav>
+  <nav class="bar-links" aria-label="API"><a href="/docs">API docs</a><a href="/health">Health</a><a href="https://github.com/shresthbhargava/tomato-live">Source</a></nav>
+</div></header>
+
+<section class="intro">
+  <h1>A whole neighbourhood, dispatched live</h1>
+  <p>Ten riders, four kitchens and a rush of orders, all on the real backend. Your browser plays the riders and kitchens; the server decides who gets each order, enforces the 30-second offer window and keeps every rider within capacity.</p>
+</section>
+
+<div class="statbar">
+  <div class="stats" aria-live="polite">
+    <div class="stat"><div class="v" id="s-flight">0</div><div class="l">Orders in flight</div></div>
+    <div class="stat"><div class="v" id="s-done">0</div><div class="l">Delivered</div></div>
+    <div class="stat"><div class="v" id="s-offer">–</div><div class="l">Ready to first offer, median</div></div>
+    <div class="stat"><div class="v" id="s-offer95">–</div><div class="l">Ready to first offer, p95</div></div>
+    <div class="stat"><div class="v" id="s-redispatch">0</div><div class="l">Offers expired, re-dispatched</div></div>
+    <div class="stat good"><div class="v" id="s-double">0</div><div class="l">Double assignments</div></div>
+    <div class="stat good"><div class="v" id="s-cap">0</div><div class="l">Riders over capacity</div></div>
+    <div class="stat"><div class="v" id="s-surge">–</div><div class="l" id="s-surge-l">Surge: waiting orders per free rider</div></div>
+  </div>
+</div>
+
+<main>
+  <section class="stage">
+    <div class="map" aria-label="Map of the demo neighbourhood">
+      <svg id="map" viewBox="0 0 600 600" role="img" aria-label="Live city map"></svg>
+      <div class="map-empty" id="map-empty"><div><strong>The city is empty</strong>Press “Open the city” to put ten riders and four kitchens on the map.</div></div>
+      <div class="map-legend" aria-hidden="true">
+        <span><i class="dot" style="background:var(--primary)"></i>Kitchen</span>
+        <span><i class="dot" style="background:var(--foreground)"></i>Customer waiting</span>
+        <span><i class="dot" style="background:var(--rider-free)"></i>Rider, free</span>
+        <span><i class="dot" style="background:var(--accent)"></i>Rider, offered</span>
+        <span><i class="dot" style="background:var(--go)"></i>Rider, carrying</span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Control room</h2>
+      <div class="controls">
+        <div class="row">
+          <button class="primary" id="open">Open the city</button>
+          <button id="rush" disabled>Rush hour: 20 orders</button>
+          <button id="one" disabled>One order</button>
+          <button id="stop" disabled>Stop</button>
+        </div>
+        <div class="row">
+          <label for="rate">Riders answer
+            <select id="rate">
+              <option value="1">every offer</option>
+              <option value="0.75" selected>3 in 4 offers</option>
+              <option value="0.5">half the offers</option>
+            </select>
+          </label>
+        </div>
+        <p class="hint" id="hint">Unanswered offers expire after 30 seconds and the order moves to the next nearest rider. Riders carry up to 2 orders, and a second order on the same route gets batched.</p>
+      </div>
+      <div class="board-wrap">
+        <table class="board" id="board" hidden>
+          <thead><tr><th>Order</th><th>Status</th><th>Rider</th><th>Time</th><th><span class="sr">Replay</span></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <div class="empty-board" id="empty-board">No orders yet.</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="lower">
+    <div class="panel">
+      <h2>Dispatch log</h2>
+      <p>What the server decided, read back from the database every 1.5 seconds.</p>
+      <ul class="feed" id="feed" aria-live="polite"><li><time></time><span class="kind"></span><span class="detail">Quiet. Open the city to start.</span></li></ul>
+    </div>
+    <div class="panel">
+      <h2>What to watch for</h2>
+      <ol class="how">
+        <li><b>Nearest first.</b> A yellow ring marks the rider holding an offer; the dashed line runs to the kitchen. It should be the closest free rider.</li>
+        <li><b>The 30-second window.</b> Turn the answer rate down and watch expired offers move on to the next rider.</li>
+        <li><b>Batching.</b> A carrying rider near a second pickup on the same route gets it, and the log says “batched”.</li>
+        <li><b>The two green zeros.</b> They come from the database: accepted offers per order, and active orders per rider against capacity.</li>
+        <li><b>Replay.</b> Any delivered order can be replayed: its event timeline and the route its rider took.</li>
+      </ol>
+    </div>
+  </section>
+</main>
+
+<script src="/shared.js"></script>
+<script>
+(() => {
+  const { $, sleep, uuid, api, errText, jitter, haversine, stepTowards, createMap, restaurantPin, housePin, riderDot, el, secs, pct } = TL;
+  const STEP_KM = 0.1;          // per 1 s tick: playback about 15x real riding speed
+  const S = {
+    on: false, center: null, map: null, riders: [], kitchens: [], customers: [], orders: new Map(), n: 0,
+    decided: new Set(), surge: null, timers: [], skew: 0,
+  };
+  const feedUl = $('#feed');
+  const log = (kind, detail, cls) => TL.feed(feedUl, kind, detail, cls);
+  const riderBy = (id) => S.riders.find((r) => r.id === id);
+  const label = (o) => '#' + o.n;
+  // durations are measured on the server's clock: the browser's may be off by a minute
+  const serverNow = () => Date.now() + S.skew;
+  const dur = (ms) => (ms < 1000 ? Math.round(ms) + '<small>ms</small>' : (ms / 1000).toFixed(1) + '<small>s</small>');
+
+  // ---------- setup ----------
+  async function openCity() {
+    $('#open').disabled = true; $('#open').textContent = 'Opening…';
+    S.center = TL.randomCenter();
+    const r = await api('POST', '/api/eval/actors', { body: { riders: 10, restaurants: 4, customers: 24, near: S.center, rider_capacity: 2 } });
+    if (r.status !== 201) {
+      log('error', 'Could not create the city: ' + errText(r) + '. The test hooks may be off on this deployment.', 'error');
+      $('#open').disabled = false; $('#open').textContent = 'Open the city'; return;
+    }
+    S.riders = r.data.riders.map((x, i) => ({ id: x.id, token: x.token, label: 'R' + (i + 1), pos: jitter(S.center, 2.8), tasks: [], online: true, lastPing: 0 }));
+    S.kitchens = r.data.restaurants.map((x, i) => ({ id: x.id, token: x.token, label: 'K' + (i + 1), pos: null }));
+    S.customers = r.data.customers;
+    await Promise.all(S.riders.map(ping));
+    S.map = createMap($('#map'), S.center, 3.6);
+    $('#map-empty').hidden = true;
+    S.on = true;
+    await refresh();
+    log('status', 'City open: 10 riders online, 4 kitchens. Send a rush of orders.');
+    $('#open').textContent = 'City open'; $('#rush').disabled = false; $('#one').disabled = false; $('#stop').disabled = false;
+    S.timers.push(setInterval(refresh, 1500), setInterval(move, 1000));
+  }
+  function stopCity() {
+    S.on = false; S.timers.forEach(clearInterval); S.timers = [];
+    $('#rush').disabled = true; $('#one').disabled = true; $('#stop').disabled = true;
+    $('#open').textContent = 'Stopped (reload to start again)';
+    log('status', 'Stopped. Riders fall offline after 60 seconds without a ping.');
+  }
+  const ping = (r) => { r.lastPing = Date.now(); return api('POST', `/api/riders/${r.id}/location`, { token: r.token, body: { lat: r.pos.lat, lng: r.pos.lng, speed_kmh: 22 } }); };
+
+  // ---------- customers and kitchens (played by the browser) ----------
+  async function placeOrder() {
+    const kitchen = S.kitchens[Math.floor(Math.random() * S.kitchens.length)];
+    const customer = S.customers[Math.floor(Math.random() * S.customers.length)];
+    const items = [{ name: ['Masala dosa', 'Veg biryani', 'Paneer roll', 'Thali'][Math.floor(Math.random() * 4)], price: 80 + Math.floor(Math.random() * 12) * 20, qty: 1 }];
+    const res = await api('POST', '/api/orders', { token: customer.token, headers: { 'idempotency-key': uuid() }, body: { restaurant_id: kitchen.id, items, dropoff: jitter(S.center, 2.8) } });
+    if (res.status !== 201 && res.status !== 200) { log('error', 'Order failed: ' + errText(res), 'error'); return; }
+    const o = { ...res.data, n: ++S.n, kitchen, customer, seen: {} };
+    S.orders.set(o.id, o);
+    drawBoard();
+    // pay through the signed webhook, then the kitchen accepts and cooks for a few seconds
+    const p = await api('POST', '/api/eval/pay', { token: customer.token, body: { order_id: o.id } });
+    if (p.status !== 200) { log('error', `${label(o)} payment failed: ${errText(p)}`, 'error'); return; }
+    const a = await api('POST', `/api/orders/${o.id}/status`, { token: kitchen.token, body: { status: 'ACCEPTED' } });
+    if (a.status !== 200) { log('error', `${label(o)} kitchen could not accept: ${errText(a)}`, 'error'); return; }
+    await sleep(1500 + Math.random() * 3500);
+    if (!S.on) return;
+    const rd = await api('POST', `/api/orders/${o.id}/status`, { token: kitchen.token, body: { status: 'READY' } });
+    if (rd.status !== 200) log('error', `${label(o)} could not be marked ready: ${errText(rd)}`, 'error');
+  }
+  async function rush(n) {
+    for (let i = 0; i < n && S.on; i++) { placeOrder(); await sleep(250); }
+  }
+
+  // ---------- riders (played by the browser) ----------
+  // An offer seen in the city state is answered once: accepted after a human-ish pause, or ignored.
+  function considerOffer(o) {
+    const f = o.offer;
+    if (!f || S.decided.has(f.id)) return;
+    S.decided.add(f.id);
+    const r = riderBy(f.rider_id);
+    if (!r) return;
+    if (Math.random() >= Number($('#rate').value)) return; // ignored: the server will expire it
+    setTimeout(async () => {
+      if (!S.on) return;
+      const res = await api('POST', `/api/riders/${r.id}/offers/${f.id}/accept`, { token: r.token });
+      if (res.status !== 200) log('expired', `${r.label} tried to accept ${label(o)}: ${errText(res)}`);
+    }, 1200 + Math.random() * 2500);
+  }
+  function giveTask(r, o) {
+    if (r.tasks.some((t) => t.order === o.id)) return;
+    // pick up before dropping anything off: a batched order slots in ahead of the drops
+    const firstDrop = r.tasks.findIndex((t) => t.type === 'drop');
+    const pick = { type: 'pickup', order: o.id, to: o.pickup };
+    if (firstDrop === -1) r.tasks.push(pick); else r.tasks.splice(firstDrop, 0, pick);
+    r.tasks.push({ type: 'drop', order: o.id, to: o.dropoff });
+  }
+  let moving = false;
+  async function move() {
+    if (!S.on || moving) return;
+    moving = true;
+    try {
+      await Promise.all(S.riders.map(async (r) => {
+        const t = r.tasks[0];
+        if (!t) { if (Date.now() - r.lastPing > 20000) await ping(r); return; } // idle riders check in every 20 s
+        const step = stepTowards(r.pos, t.to, STEP_KM);
+        r.pos = step.pos;
+        await ping(r);
+        if (!step.arrived) return;
+        const o = S.orders.get(t.order);
+        const res = await api('POST', `/api/orders/${t.order}/status`, { token: r.token, body: { status: t.type === 'pickup' ? 'PICKED_UP' : 'DELIVERED' } });
+        if (res.status === 200 || res.status === 409) r.tasks.shift();
+        if (res.status !== 200 && o) log('error', `${r.label} could not mark ${label(o)} ${t.type === 'pickup' ? 'picked up' : 'delivered'}: ${errText(res)}`, 'error');
+      }));
+    } finally { moving = false; }
+    draw();
+  }
+
+  // ---------- read the truth back from the server ----------
+  let refreshing = false;
+  async function refresh() {
+    if (!S.on || refreshing) return;
+    refreshing = true;
+    try {
+      const r = await api('POST', '/api/eval/city', { body: { riders: S.riders.map((x) => x.id), restaurants: S.kitchens.map((x) => x.id), orders: [...S.orders.keys()] } });
+      if (r.status !== 200) { log('error', 'City state: ' + errText(r), 'error'); return; }
+      const d = r.data;
+      S.skew = Date.parse(d.now) - Date.now();
+      S.surge = d.surge;
+      for (const k of d.restaurants) { const kk = S.kitchens.find((x) => x.id === k.id); if (kk) kk.pos = { lat: k.lat, lng: k.lng }; }
+      for (const x of d.riders) { const rr = riderBy(x.id); if (rr) { rr.online = x.online; rr.active = x.active_orders; rr.capacity = x.capacity; } }
+      for (const s of d.orders) {
+        const o = S.orders.get(s.id); if (!o) continue;
+        diff(o, s);
+        Object.assign(o, s);
+        considerOffer(o);
+        if (o.rider_id && o.status !== 'DELIVERED' && o.status !== 'CANCELLED') { const rr = riderBy(o.rider_id); if (rr) giveTask(rr, o); }
+      }
+      stats(d);
+      drawBoard(); draw();
+    } finally { refreshing = false; }
+  }
+
+  // turn changes between two reads into log lines
+  function diff(o, s) {
+    const seen = o.seen;
+    if (s.offer && seen.offer !== s.offer.id) {
+      seen.offer = s.offer.id;
+      const r = riderBy(s.offer.rider_id);
+      log('offer', `${label(o)} offered to ${r ? r.label : 'a rider'}, ${Number(s.offer.distance_km).toFixed(1)} km from ${o.kitchen.label}${s.offer.batched ? ', batched with an order it already carries' : ''}`, 'offer');
+    }
+    if (s.offers_expired > (seen.expired || 0)) {
+      seen.expired = s.offers_expired;
+      log('expired', `${label(o)} offer not answered in 30 s, moving to the next rider`);
+    }
+    if (s.rider_id && !seen.rider) {
+      seen.rider = s.rider_id;
+      const r = riderBy(s.rider_id);
+      const wait = s.ready_at && s.assigned_at ? new Date(s.assigned_at) - new Date(s.ready_at) : null;
+      log('assigned', `${r ? r.label : 'A rider'} took ${label(o)}${wait != null ? `, ${secs(wait)} after it was ready` : ''}`);
+    }
+    if (s.status !== seen.status) {
+      if (s.status === 'PICKED_UP') log('status', `${label(o)} picked up from ${o.kitchen.label}`);
+      if (s.status === 'DELIVERED') log('delivered', `${label(o)} delivered, ${secs(new Date(s.delivered_at) - new Date(s.created_at))} from order to door`);
+      seen.status = s.status;
+    }
+  }
+
+  function stats(d) {
+    const all = [...S.orders.values()];
+    const toOffer = all.filter((o) => o.ready_at && o.first_offer_at).map((o) => new Date(o.first_offer_at) - new Date(o.ready_at));
+    $('#s-flight').textContent = all.filter((o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED').length;
+    $('#s-done').textContent = all.filter((o) => o.status === 'DELIVERED').length;
+    const p50 = pct(toOffer, 50), p95 = pct(toOffer, 95);
+    $('#s-offer').innerHTML = p50 == null ? '–' : dur(p50);
+    $('#s-offer95').innerHTML = p95 == null ? '–' : dur(p95);
+    $('#s-redispatch').textContent = all.reduce((a, o) => a + (o.offers_expired || 0), 0);
+    $('#s-double').textContent = all.reduce((a, o) => a + Math.max(0, (o.offers_accepted || 0) - 1), 0);
+    $('#s-cap').textContent = d.riders.filter((r) => r.active_orders > r.capacity).length;
+    if (d.surge) {
+      $('#s-surge').innerHTML = d.surge.factor.toFixed(2) + `<small>${d.surge.level}</small>`;
+      $('#s-surge-l').textContent = `Surge: ${d.surge.waiting_orders} waiting, ${d.surge.free_riders} free riders (city-wide)`;
+    }
+  }
+
+  // ---------- drawing ----------
+  function draw() {
+    if (!S.map) return;
+    const L = S.map.layers, P = S.map.proj;
+    L.routes.innerHTML = ''; L.places.innerHTML = ''; L.riders.innerHTML = '';
+    for (const k of S.kitchens) if (k.pos) restaurantPin(L.places, P(k.pos), k.label);
+    const offeredTo = new Map();
+    for (const o of S.orders.values()) {
+      if (o.status === 'DELIVERED' || o.status === 'CANCELLED') continue;
+      housePin(L.places, P(o.dropoff), label(o));
+      if (o.offer) offeredTo.set(o.offer.rider_id, o);
+    }
+    for (const r of S.riders) {
+      const p = P(r.pos);
+      const o = offeredTo.get(r.id);
+      if (o && !r.tasks.length) {
+        const k = P(o.pickup);
+        el('line', { x1: p.x, y1: p.y, x2: k.x, y2: k.y, stroke: 'var(--accent)', 'stroke-width': 1.5, 'stroke-dasharray': '4 5' }, L.routes);
+      }
+      if (r.tasks.length) {
+        // the leg being ridden glows; the stops after it are a faint dashed plan
+        const pts = [p, ...r.tasks.map((t) => P(t.to))];
+        if (pts.length > 2) el('polyline', { points: pts.slice(1).map((q) => `${q.x},${q.y}`).join(' '), fill: 'none', stroke: 'var(--go)', 'stroke-width': 1, 'stroke-dasharray': '3 5', opacity: .45 }, L.routes);
+        el('line', { x1: pts[0].x, y1: pts[0].y, x2: pts[1].x, y2: pts[1].y, stroke: 'var(--go)', 'stroke-width': 2.5, filter: S.map.glow }, L.routes);
+      }
+      const state = !r.online ? 'offline' : r.tasks.length ? 'assigned' : o ? 'offered' : 'free';
+      riderDot(L.riders, p, state, r.label + (o && o.offer ? ' ' + o.offer.expires_in_seconds + 's' : ''));
+    }
+  }
+
+  function drawBoard() {
+    const all = [...S.orders.values()].sort((a, b) => b.n - a.n);
+    $('#board').hidden = !all.length; $('#empty-board').hidden = !!all.length;
+    const tb = $('#board tbody'); tb.innerHTML = '';
+    for (const o of all) {
+      const tr = document.createElement('tr');
+      const r = o.rider_id ? riderBy(o.rider_id) : null;
+      const t = o.delivered_at ? 'done in ' + secs(new Date(o.delivered_at) - new Date(o.created_at)) : o.created_at ? secs(serverNow() - new Date(o.created_at)) + ' so far' : '';
+      tr.innerHTML = `<td class="n"></td><td><span class="chip"></span></td><td class="r"></td><td class="t"></td><td></td>`;
+      tr.querySelector('.n').textContent = label(o);
+      const st = o.status === 'READY' && o.rider_id ? 'ASSIGNED' : (o.status || 'PLACED');
+      const words = { PLACED: 'placed', ACCEPTED: 'cooking', READY: 'ready, no rider yet', ASSIGNED: 'rider on the way', PICKED_UP: 'picked up', DELIVERED: 'delivered', CANCELLED: 'cancelled' };
+      const chip = tr.querySelector('.chip'); chip.textContent = words[st]; chip.classList.add(st);
+      tr.querySelector('.r').textContent = r ? r.label : o.offer ? 'offered…' : '–';
+      tr.querySelector('.t').textContent = t;
+      if (o.status === 'DELIVERED') {
+        const b = document.createElement('button'); b.textContent = 'Replay';
+        b.addEventListener('click', () => TL.openReplay({ orderId: o.id, token: o.customer.token, title: `Order ${label(o)} from ${o.kitchen.label}` }));
+        tr.lastChild.appendChild(b);
+      }
+      tb.appendChild(tr);
+    }
+  }
+
+  $('#open').addEventListener('click', openCity);
+  $('#rush').addEventListener('click', () => rush(20));
+  $('#one').addEventListener('click', () => rush(1));
+  $('#stop').addEventListener('click', stopCity);
+  createMap($('#map'), { lat: 12.97, lng: 77.59 }, 3.6);
+})();
+</script>
+</body>
+</html>
