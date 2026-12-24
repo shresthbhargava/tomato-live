@@ -30,7 +30,7 @@ Open https://tomato-live-peach.vercel.app and press **Play the whole journey**, 
 - rides to the customer with the ETA updating live over SSE;
 - asks support about the order.
 
-It is one static file, `web/index.html`, embedded at build time. Paying uses `POST /api/eval/pay`: the server signs the webhook so the browser never holds the secret, and it is enabled only when `ENABLE_EVAL_HOOKS=true`. `theme/tomato-live-theme.css` is its palette as shadcn tokens (light and dark), published on 21st.dev as [Tomato Live](https://21st.dev/community/themes/tomato-live-1798092056694).
+It is one static file, `web/index.html`, embedded at build time. Its look comes from the [Swiss Red](https://21st.dev/community/themes/swiss-red) theme on 21st.dev (by serafimcloud): the theme's shadcn tokens are pasted in as they are, and every colour on the page, map included, points at one of them. Paying uses `POST /api/eval/pay`: the server signs the webhook so the browser never holds the secret, and it is enabled only when `ENABLE_EVAL_HOOKS=true`. `theme/tomato-live-theme.css` is its palette as shadcn tokens (light and dark), published on 21st.dev as [Tomato Live](https://21st.dev/community/themes/tomato-live-1798092056694).
 
 ## Quick start (local)
 
