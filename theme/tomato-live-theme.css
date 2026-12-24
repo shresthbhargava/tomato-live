@@ -1,0 +1,75 @@
+/*
+ * Tomato Live theme: the demo console's palette (web/index.html) as shadcn-standard tokens,
+ * for publishing with `21st publish-theme`. Light values are the page's own; the dark set keeps
+ * each hue and adjusts lightness so tomato, stem green and saffron stay recognisable.
+ */
+:root {
+  --background: #F6F8FA;
+  --foreground: #1B2430;
+  --card: #FFFFFF;
+  --card-foreground: #1B2430;
+  --popover: #FFFFFF;
+  --popover-foreground: #1B2430;
+  --primary: #E23D28;
+  --primary-foreground: #FFFFFF;
+  --secondary: #EEF2F6;
+  --secondary-foreground: #1B2430;
+  --muted: #EEF2F6;
+  --muted-foreground: #4A5566;
+  --accent: #F2A93B;
+  --accent-foreground: #1B2430;
+  --destructive: #B92C1B;
+  --destructive-foreground: #FFFFFF;
+  --border: #DDE3EA;
+  --input: #DDE3EA;
+  --ring: #F2A93B;
+  --chart-1: #E23D28;
+  --chart-2: #2F7D4F;
+  --chart-3: #F2A93B;
+  --chart-4: #4A5566;
+  --chart-5: #CBD3DC;
+  --sidebar: #FFFFFF;
+  --sidebar-foreground: #1B2430;
+  --sidebar-primary: #E23D28;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #EEF2F6;
+  --sidebar-accent-foreground: #1B2430;
+  --sidebar-border: #DDE3EA;
+  --sidebar-ring: #F2A93B;
+  --radius: 1.125rem;
+}
+
+.dark {
+  --background: #141B24;
+  --foreground: #E8EDF2;
+  --card: #1B2430;
+  --card-foreground: #E8EDF2;
+  --popover: #1B2430;
+  --popover-foreground: #E8EDF2;
+  --primary: #F0553F;
+  --primary-foreground: #FFFFFF;
+  --secondary: #243041;
+  --secondary-foreground: #E8EDF2;
+  --muted: #243041;
+  --muted-foreground: #9AA6B5;
+  --accent: #F2A93B;
+  --accent-foreground: #141B24;
+  --destructive: #E5533F;
+  --destructive-foreground: #FFFFFF;
+  --border: #2C3848;
+  --input: #2C3848;
+  --ring: #F2A93B;
+  --chart-1: #F0553F;
+  --chart-2: #4FA673;
+  --chart-3: #F2A93B;
+  --chart-4: #9AA6B5;
+  --chart-5: #4A5566;
+  --sidebar: #1B2430;
+  --sidebar-foreground: #E8EDF2;
+  --sidebar-primary: #F0553F;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #243041;
+  --sidebar-accent-foreground: #E8EDF2;
+  --sidebar-border: #2C3848;
+  --sidebar-ring: #F2A93B;
+}

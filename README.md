@@ -20,6 +20,18 @@ Design, data model and trade-offs are in [ARCHITECTURE.md](ARCHITECTURE.md).
 - **Health:** `GET /health`
 - **Tiny tracking viewer:** `GET /` (paste an order id and a customer token)
 
+## Demo console
+
+Open https://tomato-live-peach.vercel.app and press **Play the whole journey**, or click through the steps yourself. The page drives the real API on a live map:
+- sets up a neighbourhood (one restaurant, one customer, six riders);
+- places an order twice with one `Idempotency-Key`, and gets one order back;
+- shows the kitchen being refused before payment, then pays through the signed webhook;
+- shows the timed offer going to the nearest rider, and a double-tapped accept where only one tap wins;
+- rides to the customer with the ETA updating live over SSE;
+- asks support about the order.
+
+It is one static file, `web/index.html`, embedded at build time. Paying uses `POST /api/eval/pay`: the server signs the webhook so the browser never holds the secret, and it is enabled only when `ENABLE_EVAL_HOOKS=true`. `theme/tomato-live-theme.css` is its palette as shadcn tokens (light and dark).
+
 ## Quick start (local)
 
 Requirements: Node 22+, Docker.
@@ -224,6 +236,7 @@ SSE streams on Vercel Functions last up to 300 s (`maxDuration`). EventSource th
 | 2026-12-23 | Claude Code | Ported the deployment to Vercel Hobby: queue adapter (BullMQ / Vercel Queues), Redis-gated sweeps, embedded migrations, CommonJS pins for the Vercel runtime. Diagnosed a live-load stall (functions in bom1 vs databases in us-east-1, Redis client retrying forever) and fixed it. | Live simulator against the production URL, local test suite |
 | 2026-12-23 | Claude Code (agent-skills code-review / security skills) | Reviewed its own code on five axes. Found and fixed: rate-limit key taken from an unverified JWT (forged tokens bypassed the 10/min admin-key limit); accept window compared the DB clock with the function clock; unthrottled public eval hook; zero-total orders allowed; 5 dependency advisories (zod, minimatch) | Regression test for each fix (41/41), the rate-limit test mutation-checked against the old code, `npm audit` clean, live check: forged guesses get 429 after 10 |
 | 2026-12-23 | Claude Code | Added short-lived, order-bound SSE tracking tokens (`POST /api/orders/:id/track-token`) so stream URLs don't carry the 30-day login token; updated the landing viewer | Tests for order binding, refusal as a login token, expiry and backward compatibility; both guards mutation-checked |
+| 2026-12-24 | Claude Code (frontend-design, 21st check / design-sync skills) | Built the demo console (`web/index.html`) and `POST /api/eval/pay`; exported the palette as a shadcn theme file | Ran the whole journey in a browser locally and on the live URL; fixed 6 UI bugs found that way; 43/43 tests |
 
 Prompts given to the AI: the full brief, then "continue", "create and push", "do all", "no railway", "rework for Hobby".
 
