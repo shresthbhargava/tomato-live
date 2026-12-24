@@ -3,7 +3,10 @@ import { config } from '../../config.js';
 import { withTx } from '../../db.js';
 import { AppError } from '../../errors.js';
 import { jitter } from '../../lib/geo.js';
-import { signToken } from '../auth/auth.js';
+import { randomUUID } from 'node:crypto';
+import { q } from '../../db.js';
+import { auth, signToken } from '../auth/auth.js';
+import { sign } from '../payments/signature.js';
 import { ingestPing } from '../riders/location.js';
 
 export async function evalRoutes(app: FastifyInstance) {
@@ -57,5 +60,30 @@ export async function evalRoutes(app: FastifyInstance) {
       restaurants: created.restaurants.map((id) => ({ id, token: signToken({ id, role: 'restaurant' }) })),
       customers: created.customers.map((id) => ({ id, token: signToken({ id, role: 'customer' }) })),
     });
+  });
+
+  // Demo checkout for the web console: a browser must never hold the webhook secret, so the server
+  // plays the payment provider. It signs a payment.succeeded event and sends it through the REAL
+  // webhook route (signature, tolerance, idempotency all apply). Same ENABLE_EVAL_HOOKS gate.
+  app.post('/api/eval/pay', {
+    onRequest: auth(['customer']),
+    config: { rateLimit: { max: config.evalRateLimitPerMinute, timeWindow: '1 minute' } },
+    schema: {
+      tags: ['eval'], security: [{ bearerAuth: [] }],
+      summary: 'Test hook: pay for your own order through the signed webhook (needs ENABLE_EVAL_HOOKS=true)',
+      body: { type: 'object', required: ['order_id'], properties: { order_id: { type: 'string' } } },
+    },
+  }, async (req, rep) => {
+    if (!config.enableEvalHooks) throw new AppError(404, 'NOT_FOUND', 'Route not found');
+    const orderId = (req.body as { order_id: string }).order_id;
+    const o = /^[0-9a-f-]{36}$/i.test(orderId) ? (await q('SELECT id, customer_id, total FROM orders WHERE id=$1', [orderId]))[0] : undefined;
+    if (!o || o.customer_id !== req.user!.id) throw new AppError(404, 'NOT_FOUND', 'Order not found');
+    const raw = JSON.stringify({ id: `evt_${randomUUID()}`, type: 'payment.succeeded', data: { order_id: o.id, amount: Number(o.total) } });
+    const t = Math.floor(Date.now() / 1000);
+    const res = await app.inject({
+      method: 'POST', url: '/api/payments/webhook', payload: raw,
+      headers: { 'content-type': 'application/json', 'x-signature': `t=${t},v1=${sign(config.webhookSecret, t, raw)}` },
+    });
+    return rep.code(res.statusCode).send(res.json());
   });
 }

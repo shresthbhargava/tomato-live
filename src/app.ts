@@ -15,7 +15,7 @@ import { paymentRoutes } from './modules/payments/routes.js';
 import { riderRoutes } from './modules/riders/routes.js';
 import { supportRoutes } from './modules/support/routes.js';
 import { trackingRoutes } from './modules/tracking/routes.js';
-import { landingPage } from './landing.js';
+import { WEB_INDEX } from './generated/web.js';
 import { queueDriver } from './modules/dispatch/queue.js';
 import { maybeSweep } from './modules/dispatch/jobs.js';
 
@@ -101,7 +101,7 @@ export async function buildApp() {
       return rep.code(503).send({ ok: false, error: { code: 'UNHEALTHY', message: e.message } });
     }
   });
-  app.get('/', { schema: { hide: true } }, async (_req, rep) => rep.type('text/html').send(landingPage));
+  app.get('/', { schema: { hide: true } }, async (_req, rep) => rep.type('text/html').header('cache-control', 'no-cache').send(WEB_INDEX));
 
   if (queueDriver === 'vercel') {
     // No long-lived process on Vercel Hobby: piggyback the (Redis-gated, lock-throttled) sweeps on traffic.

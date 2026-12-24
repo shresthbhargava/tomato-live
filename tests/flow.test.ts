@@ -55,6 +55,20 @@ describe('auth, validation, errors', () => {
   });
 });
 
+describe('demo checkout hook', () => {
+  it('pays only your own order, through the signed webhook', async () => {
+    const a = await actors(0);
+    const o = await call('POST', '/api/orders', { token: a.customers[0].token, headers: { 'idempotency-key': randomUUID() }, body: { restaurant_id: a.restaurants[0].id, items: [{ name: 'Dosa', price: 120, qty: 1 }] } });
+    const stranger = await call('POST', '/api/eval/pay', { token: a.customers[1].token, body: { order_id: o.body.id } });
+    expect(stranger.status).toBe(404);
+    const paid = await call('POST', '/api/eval/pay', { token: a.customers[0].token, body: { order_id: o.body.id } });
+    expect(paid.status).toBe(200);
+    expect(paid.body.result).toBe('PAID');
+    const got = await call('GET', `/api/orders/${o.body.id}`, { token: a.customers[0].token });
+    expect(got.body.payment_status).toBe('PAID');
+  });
+});
+
 describe('idempotent order creation', () => {
   it('same key + same body -> same order, even when concurrent', async () => {
     const a = await actors(0);
