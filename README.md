@@ -243,6 +243,7 @@ SSE streams on Vercel Functions last up to 300 s (`maxDuration`). EventSource th
 | 2026-12-23 | Claude Code | Added short-lived, order-bound SSE tracking tokens (`POST /api/orders/:id/track-token`) so stream URLs don't carry the 30-day login token; updated the landing viewer | Tests for order binding, refusal as a login token, expiry and backward compatibility; both guards mutation-checked |
 | 2026-12-24 | Claude Code (frontend-design, 21st check / design-sync skills) | Built the demo console (`web/index.html`) and `POST /api/eval/pay`; exported the palette as a shadcn theme file | Ran the whole journey in a browser locally and on the live URL; fixed 6 UI bugs found that way; 43/43 tests |
 | 2026-12-24 | Claude Code (frontend-design skill, 21st theme) | Built the Live city ops view, the Race lab and order replay; added `/api/orders/:id/replay`, `/api/eval/city` and `copies` on `/api/eval/pay`; moved the console to the Swiss Red dark tokens with shared CSS/JS | 4 new tests (47/47); ran each page in a browser locally: 20-order rush with re-dispatches and replays, all three races verified in the database; fixed 3 UI bugs found that way (clock skew, sub-second units, status labels) |
+| 2026-12-25 | Claude Code | Added `.claude/` (local tool settings) to `.gitignore` so per-machine settings can't be committed | `git status` no longer lists it |
 
 Prompts given to the AI: the full brief, then "continue", "create and push", "do all", "no railway", "rework for Hobby".
 

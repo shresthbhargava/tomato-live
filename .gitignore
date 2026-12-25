@@ -7,3 +7,6 @@ coverage
 .vercel
 .env*
 !.env.example
+
+# local Claude Code settings (per machine, may hold personal permissions)
+.claude/
