@@ -145,6 +145,7 @@ The 30 s deadline is stored on the offer (`expires_at`), so it does not depend o
 - **The accept arrives after 30 s but before the expiry job runs.** The accept transaction sees `expires_at <= now()` under the row lock, marks the offer `EXPIRED`, commits that, re-enqueues dispatch, and returns `409 OFFER_EXPIRED`. Nothing is assigned.
 - **The accept arrives at 29.9 s and the expiry job runs at the same moment.** They serialize on the locks. The expiry `UPDATE ... WHERE status='PENDING'` matches nothing once the accept commits, so exactly one of them wins.
 - **The rider goes offline mid-offer.** The offline sweeper expires their pending offers immediately, so the order doesn't wait the full 30 s.
+- **The rider goes offline after accepting, before pickup.** The same sweep unassigns the order (frees the rider's capacity, cancels the accepted offer, logs `RIDER_UNASSIGNED`) and sends it back to dispatch. An order already picked up stays with its rider, since the food is with them; the delay classifier reports it as `RIDER_SIGNAL_LOST` for ops.
 - **A delayed job is lost.** A sweeper every 3 s expires overdue `PENDING` offers. Another, every 10 s, re-enqueues `READY` orders that have no live offer.
 
 ### 3. How do location writes scale?
@@ -172,7 +173,7 @@ The 30 s deadline is stored on the offer (`expires_at`), so it does not depend o
 | AI grounding guard + deterministic fallback | The model may only phrase facts from tools; status claims are checked against the DB | Sometimes replaces a fine LLM answer with a plainer template |
 | Replay route kept in Redis, not Postgres | Recorded inside the ping pipeline that already runs, so the hot path still makes zero SQL writes | Routes vanish after 24 h and keep only the last 600 points |
 | Demo traffic generated in the browser | The Live city and Race lab hit the same public endpoints a real app would, so they prove the server rather than a special code path | One open tab produces about 10 requests per second while riders move |
-| Rate limits per token (Redis store) | Protects the API across replicas | Limits are generous so graders' load is not throttled |
+| Rate limits per token, else per IP | Redis store protects the API across replicas; on Vercel (`RATE_LIMIT_STORE=memory`) counters are per instance to keep a Redis round trip off every request | Limits are generous so graders' load is not throttled |
 
 ## Failure handling
 

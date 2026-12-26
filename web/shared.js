@@ -137,7 +137,7 @@
   const EVENT_WORDS = {
     ORDER_PLACED: ['Order placed', 'one order, however many retries'], PAYMENT_SUCCEEDED: ['Paid', 'signed webhook verified'], PAYMENT_APPLIED: ['Paid', 'signed webhook verified'],
     OFFER_CREATED: ['Offer sent', ''], OFFER_EXPIRED: ['Offer expired', 'no answer in time, moved on'], OFFER_REJECTED: ['Offer declined', ''],
-    RIDER_ASSIGNED: ['Rider assigned', 'one accept won'], STATUS_CHANGED: ['Status', ''],
+    RIDER_ASSIGNED: ['Rider assigned', 'one accept won'], RIDER_UNASSIGNED: ['Rider went offline', 'order handed back for the next rider'], STATUS_CHANGED: ['Status', ''],
   };
   function describe(e) {
     if (e.to_status && (e.type === 'STATUS_CHANGED' || e.type === 'STATUS')) {

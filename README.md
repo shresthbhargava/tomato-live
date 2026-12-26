@@ -190,14 +190,14 @@ A `payment.succeeded` event marks the order `PAID`. The restaurant can accept on
 |---|---|---|
 | M1 | JWT roles (customer/restaurant/rider/admin), validation, one error format, OpenAPI `/docs` | Done |
 | M2 | State machine with cancellation rules; idempotent creation (concurrency-safe) | Done |
-| M3 | Redis GEO pings (no SQL per ping); offline after 60 s (atomic Lua sweep) | Done |
+| M3 | Redis GEO pings (no SQL per ping); offline after 60 s (atomic Lua sweep). An order whose rider goes offline before pickup goes back to dispatch | Done |
 | M4 | Queue-driven dispatch, radius search, 30 s timeout → next rider, no double assignment, capacity enforced | Done |
 | M5 | SSE tracking with location and live ETA | Done |
 | M6 | HMAC webhook: forged, tampered and stale rejected; idempotent; payment gates acceptance | Done |
 | M7 | `/api/support/ask` via tool calls with a grounding guard; delay classifier and `/api/ops/delays` | Done (uses Claude when `ANTHROPIC_API_KEY` is set) |
 | G1 | Integration tests for dispatch races | Done |
 | G2 | Simulator (200–300 orders, 100 moving riders), PASS locally and against the live URL | Done |
-| Bonus | Batching 2 orders on one route, surge-aware radius and batching, Redis-backed rate limiting, offer reject | Done |
+| Bonus | Batching 2 orders on one route, surge-aware radius and batching, rate limiting (per token, else per IP; shared in Redis locally and in Docker, per instance on Vercel to keep Redis off every request), offer reject | Done |
 | Frontend | Demo console: one-order journey, live city ops view, race lab, order replay | Done |
 
 ## Deployment
@@ -244,6 +244,7 @@ SSE streams on Vercel Functions last up to 300 s (`maxDuration`). EventSource th
 | 2026-12-24 | Claude Code (frontend-design, 21st check / design-sync skills) | Built the demo console (`web/index.html`) and `POST /api/eval/pay`; exported the palette as a shadcn theme file | Ran the whole journey in a browser locally and on the live URL; fixed 6 UI bugs found that way; 43/43 tests |
 | 2026-12-24 | Claude Code (frontend-design skill, 21st theme) | Built the Live city ops view, the Race lab and order replay; added `/api/orders/:id/replay`, `/api/eval/city` and `copies` on `/api/eval/pay`; moved the console to the Swiss Red dark tokens with shared CSS/JS | 4 new tests (47/47); ran each page in a browser locally: 20-order rush with re-dispatches and replays, all three races verified in the database; fixed 3 UI bugs found that way (clock skew, sub-second units, status labels) |
 | 2026-12-25 | Claude Code | Added `.claude/` (local tool settings) to `.gitignore` so per-machine settings can't be committed | `git status` no longer lists it |
+| 2026-12-26 | Claude Code (code-review skill) | Reviewed the whole project. Fixed: an order stayed assigned forever when its rider went offline before pickup (now handed back to dispatch); an offer cancellation in accept was rolled back by the error after it; production now refuses to start without `JWT_SECRET`; README rate-limit claim corrected | Reproduced the stuck order on the live site first (still assigned 100 s after the rider went silent); 2 new tests in `tests/dispatch.test.ts`; re-ran the probe on the live site after deploying |
 
 Prompts given to the AI: the full brief, then "continue", "create and push", "do all", "no railway", "rework for Hobby".
 

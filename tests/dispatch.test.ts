@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { q } from '../src/db.js';
 import { keys, redis } from '../src/redis.js';
 import { sweepOffline } from '../src/modules/riders/location.js';
+import { expireOffer, releaseRiderOrders } from '../src/modules/dispatch/dispatcher.js';
+import { sweepRidersOffline } from '../src/modules/dispatch/sweeps.js';
 import { api, boot, city, closeAll, readyOrder, shutdown, sleep, until, type Ctx } from './helpers.js';
 
 let ctx: Ctx; let call: ReturnType<typeof api>;
@@ -96,6 +98,46 @@ describe('dispatch safety', () => {
     // a fresh ping brings the rider back and the waiting order is offered
     await call('POST', `/api/riders/${rider.id}/location`, { token: rider.token, body: { lat: o.pickup.lat, lng: o.pickup.lng } });
     await until(() => findOffer([rider], o.id), 15000);
+  });
+
+  it('an accepted order whose rider goes offline before pickup moves to another rider', async () => {
+    const a = await actors(2);
+    const o = await readyOrder(call, a);
+    const { rider, offer } = await until(() => findOffer(a.riders, o.id));
+    expect((await call('POST', `/api/riders/${rider.id}/offers/${offer.offer_id}/accept`, { token: rider.token })).status).toBe(200);
+    const other = a.riders.find((r: any) => r.id !== rider.id);
+
+    // the rider holding it falls silent for over 60 s; the sweep takes them offline
+    await redis.zadd(keys.lastSeen, Date.now() - 61_000, rider.id);
+    await sweepRidersOffline(expireOffer, releaseRiderOrders);
+
+    const [row] = await q('SELECT rider_id, assigned_at FROM orders WHERE id=$1', [o.id]);
+    expect(row).toMatchObject({ rider_id: null, assigned_at: null });
+    const [lost] = await q('SELECT active_orders FROM riders WHERE id=$1', [rider.id]);
+    expect(lost.active_orders).toBe(0);
+    expect(await redis.sismember(keys.riderOrders(rider.id), o.id)).toBe(0);
+    const ev = await q(`SELECT data FROM order_events WHERE order_id=$1 AND type='RIDER_UNASSIGNED'`, [o.id]);
+    expect(ev).toHaveLength(1);
+
+    // the order is offered to the other rider, who can take it
+    const next = await until(() => findOffer([other], o.id), 15000);
+    expect((await call('POST', `/api/riders/${other.id}/offers/${next.offer.offer_id}/accept`, { token: other.token })).status).toBe(200);
+    const accepted = await q(`SELECT count(*)::int AS n FROM offers WHERE order_id=$1 AND status='ACCEPTED'`, [o.id]);
+    expect(accepted[0].n).toBe(1);
+    // the old rider can no longer move it
+    expect((await call('POST', `/api/orders/${o.id}/status`, { token: rider.token, body: { status: 'PICKED_UP' } })).status).toBe(403);
+  });
+
+  it('a picked-up order stays with its rider when the rider goes offline', async () => {
+    const a = await actors(1);
+    const o = await readyOrder(call, a);
+    const { rider, offer } = await until(() => findOffer(a.riders, o.id));
+    await call('POST', `/api/riders/${rider.id}/offers/${offer.offer_id}/accept`, { token: rider.token });
+    expect((await call('POST', `/api/orders/${o.id}/status`, { token: rider.token, body: { status: 'PICKED_UP' } })).status).toBe(200);
+    await redis.zadd(keys.lastSeen, Date.now() - 61_000, rider.id);
+    await sweepRidersOffline(expireOffer, releaseRiderOrders);
+    const [row] = await q('SELECT rider_id, status FROM orders WHERE id=$1', [o.id]);
+    expect(row).toMatchObject({ rider_id: rider.id, status: 'PICKED_UP' });
   });
 });
 

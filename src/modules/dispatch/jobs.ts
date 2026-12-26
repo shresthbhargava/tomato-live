@@ -2,7 +2,7 @@ import { q } from '../../db.js';
 import { redis } from '../../redis.js';
 import { scheduleOfferExpiryIn } from './queue.js';
 import type { DispatchMessage } from './queue.js';
-import { dispatchOrder, expireOffer } from './dispatcher.js';
+import { dispatchOrder, expireOffer, releaseRiderOrders } from './dispatcher.js';
 import { queueDriver } from './queue.js';
 import { reapIdleRedisClients, sweepAwaitingOrders, sweepDueOffers, sweepRidersOffline } from './sweeps.js';
 
@@ -39,7 +39,7 @@ export async function maybeSweep(everyMs = 3000): Promise<boolean> {
 
 export async function runSweeps() {
   const results = await Promise.allSettled([
-    sweepRidersOffline(expireOffer),
+    sweepRidersOffline(expireOffer, releaseRiderOrders),
     sweepDueOffers(expireOffer),
     sweepAwaitingOrders(),
     queueDriver === 'vercel' ? reapIdleRedisClients() : Promise.resolve(0),

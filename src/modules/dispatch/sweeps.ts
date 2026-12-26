@@ -20,12 +20,16 @@ export async function untrackOffer(offerId: string) { await redis.zrem(sweepKeys
 export async function trackAwaiting(orderId: string) { await redis.zadd(sweepKeys.awaiting, 'NX', Date.now(), orderId); }
 export async function untrackAwaiting(orderId: string) { await redis.zrem(sweepKeys.awaiting, orderId); }
 
-export async function sweepRidersOffline(expire: (offerId: string) => Promise<boolean>): Promise<number> {
+export async function sweepRidersOffline(
+  expire: (offerId: string) => Promise<boolean>,
+  release: (riderIds: string[]) => Promise<string[]> = async () => [],
+): Promise<number> {
   const gone = await sweepOffline(); // Redis-only unless someone actually went stale
   if (!gone.length) return 0;
   const rows = await q<{ id: string }>(
     `UPDATE offers SET expires_at = now() - interval '1 second' WHERE status='PENDING' AND rider_id = ANY($1::uuid[]) RETURNING id`, [gone]);
   for (const r of rows) await expire(r.id);
+  await release(gone); // accepted but not yet picked up: hand back for re-dispatch
   return gone.length;
 }
 

@@ -15,6 +15,10 @@ function str(name: string, def?: string): string {
   return v;
 }
 
+// Deployments must set their own JWT secret: with the dev default anyone could sign an admin token.
+const isProduction = process.env.NODE_ENV === 'production' || !!process.env.VERCEL;
+if (isProduction && !process.env.JWT_SECRET) throw new Error('JWT_SECRET must be set in production');
+
 export const config = {
   port: num('PORT', 3000),
   databaseUrl: str('DATABASE_URL', 'postgres://postgres:postgres@localhost:55432/tomato'),

@@ -7,7 +7,7 @@ import { logEvent } from '../orders/service.js';
 import { cacheOrderGeo } from '../riders/location.js';
 import { publishOrderEvent } from '../tracking/bus.js';
 import { enqueueDispatch, scheduleOfferExpiry } from './queue.js';
-import { trackPendingOffer, untrackAwaiting, untrackOffer } from './sweeps.js';
+import { trackAwaiting, trackPendingOffer, untrackAwaiting, untrackOffer } from './sweeps.js';
 
 export const retryKey = (orderId: string) => `dispatch:retry:${orderId}`;
 
@@ -198,6 +198,7 @@ export async function acceptOffer(riderId: string, offerId: string) {
   if (!peek || peek.rider_id !== riderId) throw notFound('Offer');
 
   let lateExpired = false;
+  let unavailable: string | null = null;
   let out: any;
   try {
     out = await withTx(async (c) => {
@@ -216,8 +217,10 @@ export async function acceptOffer(riderId: string, offerId: string) {
         return null;
       }
       if (ord.status !== 'READY' || ord.rider_id) {
+        // commit the cancellation (a throw here would roll it back), then refuse outside the transaction
         await c.query(`UPDATE offers SET status='CANCELLED', responded_at=now() WHERE id=$1`, [offerId]);
-        throw conflict('ORDER_NOT_AVAILABLE', 'Order is no longer available', { order_status: ord.status });
+        unavailable = ord.status;
+        return null;
       }
       const r = (await c.query('SELECT capacity, active_orders FROM riders WHERE id=$1 FOR UPDATE', [riderId])).rows[0];
       if (r.active_orders >= r.capacity) {
@@ -239,6 +242,10 @@ export async function acceptOffer(riderId: string, offerId: string) {
     if (e?.code === '40P01') throw new AppError(409, 'CONCURRENT_UPDATE', 'Concurrent update, retry');
     throw e;
   }
+  if (unavailable !== null) {
+    await untrackOffer(offerId);
+    throw conflict('ORDER_NOT_AVAILABLE', 'Order is no longer available', { order_status: unavailable });
+  }
   if (lateExpired) {
     await enqueueDispatch(peek.order_id, 'late_accept');
     throw conflict('OFFER_EXPIRED', `Offer expired: accept window is ${config.offerTtlSec}s`);
@@ -249,6 +256,38 @@ export async function acceptOffer(riderId: string, offerId: string) {
   await cacheOrderGeo(out);
   await publishOrderEvent({ type: 'rider_assigned', order_id: out.id, rider_id: riderId });
   return out;
+}
+
+/**
+ * Riders who went offline give back the orders they accepted but haven't picked up, so those orders
+ * go to the next rider instead of waiting forever. Picked-up orders stay with the rider (the food is
+ * with them); the delay classifier reports those as RIDER_SIGNAL_LOST.
+ * Same lock order as accept: ORDER -> OFFER -> RIDER, one transaction per order.
+ */
+export async function releaseRiderOrders(riderIds: string[]): Promise<string[]> {
+  if (!riderIds.length) return [];
+  const held = await q<{ id: string; rider_id: string }>(
+    `SELECT id, rider_id FROM orders WHERE rider_id = ANY($1::uuid[]) AND status='READY'`, [riderIds]);
+  const released: string[] = [];
+  for (const h of held) {
+    const ok = await withTx(async (c) => {
+      // re-check under lock: the rider may have come back and picked it up in the meantime
+      const o = (await c.query(`SELECT id FROM orders WHERE id=$1 AND rider_id=$2 AND status='READY' FOR UPDATE`, [h.id, h.rider_id])).rows[0];
+      if (!o) return false;
+      await c.query(`UPDATE offers SET status='CANCELLED', responded_at=now() WHERE order_id=$1 AND status='ACCEPTED'`, [h.id]);
+      await c.query(`UPDATE orders SET rider_id=NULL, assigned_at=NULL, updated_at=now() WHERE id=$1`, [h.id]);
+      await c.query('UPDATE riders SET active_orders = active_orders - 1 WHERE id=$1', [h.rider_id]);
+      await logEvent(c, h.id, 'RIDER_UNASSIGNED', null, null, null, { rider_id: h.rider_id, reason: 'rider_offline' });
+      return true;
+    });
+    if (!ok) continue;
+    released.push(h.id);
+    await redis.srem(keys.riderOrders(h.rider_id), h.id);
+    await publishOrderEvent({ type: 'dispatch', order_id: h.id, state: 'rider_lost', rider_id: h.rider_id });
+    await trackAwaiting(h.id);
+    await enqueueDispatch(h.id, 'rider_offline');
+  }
+  return released;
 }
 
 export async function rejectOffer(riderId: string, offerId: string) {
