@@ -248,7 +248,16 @@ SSE streams on Vercel Functions last up to 300 s (`maxDuration`). EventSource th
 
 Prompts given to the AI: the full brief, then "continue", "create and push", "do all", "no railway", "rework for Hobby".
 
-*(Owner: add what you reviewed, changed or decided yourself, with dates.)*
+### What I decided and checked myself
+
+- **2026-12-23:** Turned down the first hosting plan (Railway) and asked for the deployment to be reworked to run on Vercel Hobby at $0; accepted the Vercel terms and connected the Neon and Redis Cloud databases myself.
+- **2026-12-23:** Asked the AI to review its own code with the code-review and security skills, and to use the available plugins and connectors to look for its own mistakes, before going further; the fixes it found are in the log above.
+- **2026-12-24:** Asked for a walkthrough of the dispatcher code so I could follow how offers, locks and expiry work.
+- **2026-12-24:** Asked for a demo frontend, published its first palette as a theme on 21st.dev, then chose the published Swiss Red theme over a custom palette, using my own 21st API key.
+- **2026-12-24:** Chose which features to add to stand out: the Live city ops view, the Race lab and order replay, in a dark live-ops look. Asked for decorative, generic-looking UI elements to be removed, and for the background to be redone as a full field of city streets instead of boxes.
+- **2026-12-26:** Asked for a full review of the project and approved all four fixes, including the order that stayed stuck when its rider went offline.
+- **2026-12-27:** Tested the whole project myself, end to end: placing an order, paying, the kitchen accepting and marking it ready, the rider offer, pickup and delivery; the new features (Live city, Race lab, order replay); the README and ARCHITECTURE docs; and the API docs at `/docs`. I have gone through each function and can explain what it does.
+- **2026-12-27:** Wrote this section.
 
 ## Project layout
 
